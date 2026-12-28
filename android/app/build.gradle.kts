@@ -1,3 +1,6 @@
+import java.security.KeyStore
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -8,6 +11,13 @@ val appVersion = rootDir.resolve("../VERSION").readText().trim()
 // 1.9.1 → 10901: cada parte con dos cifras, para que Android sepa qué versión es más nueva.
 val appVersionCode = appVersion.split('.').map { it.toInt() }.let { (it + listOf(0, 0, 0)).take(3) }
     .fold(0) { code, part -> code * 100 + part }
+
+// Clave con la que se firma la app publicada. Tiene que ser siempre la misma: si cambia, Android no deja
+// actualizar a quien ya la tiene. Va fuera del repositorio, en la carpeta del usuario.
+val releaseKey = File(System.getProperty("user.home"), ".launcherito/launcherito.keystore")
+val releaseKeyPassword = "android"
+val releaseKeyAlias = "androiddebugkey"
+val releaseKeyFingerprint = "97ca0bdd1fdfdbd85468ba91cba9536d87fbc41fc1378c2dd626e599de253d0c"   // SHA-256 del certificado
 
 android {
     namespace = "io.github.sergio120602.launcherito"
@@ -21,14 +31,21 @@ android {
         versionName = appVersion
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = releaseKey
+            storePassword = releaseKeyPassword
+            keyAlias = releaseKeyAlias
+            keyPassword = releaseKeyPassword
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Firmada con la clave de depuración para poder instalarla directamente; para publicarla
-            // en Google Play habría que crear una clave propia.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -41,6 +58,22 @@ android {
         compose = true
     }
 }
+
+// Antes de compilar la versión publicada se mira que la clave está y es la de siempre (la de depuración
+// de Android es distinta en cada ordenador, y así salió mal firmada la primera 1.14).
+val checkReleaseKey = tasks.register("checkReleaseKey") {
+    doLast {
+        if (!releaseKey.exists()) throw GradleException("Falta la clave de Launcherito: cópiala en $releaseKey")
+        val store = KeyStore.getInstance("PKCS12")
+        releaseKey.inputStream().use { store.load(it, releaseKeyPassword.toCharArray()) }
+        val certificate = store.getCertificate(releaseKeyAlias)?.encoded ?: ByteArray(0)
+        val fingerprint = MessageDigest.getInstance("SHA-256").digest(certificate).joinToString("") { "%02x".format(it) }
+        if (fingerprint != releaseKeyFingerprint) {
+            throw GradleException("$releaseKey no es la clave de Launcherito: con ella nadie podría actualizar la app")
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkReleaseKey) }
 
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")

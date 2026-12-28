@@ -99,6 +99,9 @@ class YouTubeVideo(context: Context) {
 
     /** Lanza una excepción si el móvil no tiene WebView (muy raro, pero posible). */
     val view: WebView = WebView(context.applicationContext).apply {
+        // Sin esto la vista se ajusta a su contenido y, para la página, «height:100%» son 0 píxeles: el
+        // vídeo suena pero no se ve.
+        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         setBackgroundColor(Color.BLACK)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true

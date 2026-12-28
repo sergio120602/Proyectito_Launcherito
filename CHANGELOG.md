@@ -6,6 +6,14 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ## [Sin publicar]
 
+## [1.14.1] - 2026-12-28
+
+### Corregido
+- **Android: el vídeo se veía en negro** en la vista original y en el panel de una canción nueva, aunque la canción sonaba.
+
+### Cambiado
+- El `.apk` se firma siempre con la clave fija de Launcherito, y la compilación falla si no está o no es la correcta.
+
 ## [1.14] - 2026-12-28
 
 ### Añadido

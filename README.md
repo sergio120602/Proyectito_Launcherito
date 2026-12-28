@@ -6,7 +6,7 @@
 
 > Tu música, a tu manera. Un launcher de música bonito, rápido y totalmente personalizable.
 
-![Versión](https://img.shields.io/badge/versión-1.14-blueviolet)
+![Versión](https://img.shields.io/badge/versión-1.14.1-blueviolet)
 ![Estado](https://img.shields.io/badge/estado-en%20desarrollo-orange)
 ![Plataforma](https://img.shields.io/badge/plataforma-Windows%20%7C%20Android-blue)
 
@@ -142,7 +142,7 @@ El proyecto sigue un esquema de versiones `MAYOR.MENOR.PARCHE` (el parche se usa
 - La versión actual se guarda en el archivo [`VERSION`](VERSION).
 - Todos los cambios de cada versión se documentan en [`CHANGELOG.md`](CHANGELOG.md).
 - Cada versión publicada queda marcada en Git con una etiqueta (`v0.1`, `v0.2`, …).
-- **Actualizar desde la app**: el botón «Buscar actualizaciones» / «Actualizar a la X» de la pantalla inicial usa la última versión publicada en [Releases](https://github.com/sergio120602/Proyectito_Launcherito/releases). Para que funcione, cada versión debe llevar `Launcherito-vX-win-x64.zip` (con `Launcherito.exe`) y `Launcherito-vX.apk`, con la etiqueta `vX` igual que `VERSION`, y el `.apk` firmado siempre con la misma clave.
+- **Actualizar desde la app**: el botón «Buscar actualizaciones» / «Actualizar a la X» de la pantalla inicial usa la última versión publicada en [Releases](https://github.com/sergio120602/Proyectito_Launcherito/releases). Para que funcione, cada versión debe llevar `Launcherito-vX-win-x64.zip` (con `Launcherito.exe`) y `Launcherito-vX.apk`, con la etiqueta `vX` igual que `VERSION`, y el `.apk` firmado siempre con la misma clave. `assembleRelease` la busca en `~/.launcherito/launcherito.keystore` (no está en el repositorio) y falla si falta o no es la correcta; para compilar sin ella, `assembleDebug`.
 
 ## 🤝 Contribuir
 
