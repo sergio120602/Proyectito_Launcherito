@@ -6,7 +6,7 @@
 
 > Tu música, a tu manera. Un launcher de música bonito, rápido y totalmente personalizable.
 
-![Versión](https://img.shields.io/badge/versión-1.11.1-blueviolet)
+![Versión](https://img.shields.io/badge/versión-1.12-blueviolet)
 ![Estado](https://img.shields.io/badge/estado-en%20desarrollo-orange)
 ![Plataforma](https://img.shields.io/badge/plataforma-Windows%20%7C%20Android-blue)
 
@@ -39,7 +39,7 @@
     -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)
   ```
   Aunque no exista la tarea, la aplicación las renueva sola al abrirla si ya han pasado las 7:00.
-- **Buscar en YouTube** (Windows y Android): desde la barra de la pantalla inicial, «＋ Desde YouTube» o el buscador de canciones, se buscan canciones o vídeos de YouTube (o se pega el enlace de uno) y con *Añadir* se quedan en «Tus canciones» para siempre. Suenan con su vídeo, como las de YouTube Music.
+- **Buscar en YouTube** (Windows y Android): desde la barra de la pantalla inicial, «＋ Desde YouTube» o el buscador de canciones, se buscan canciones, vídeos, álbumes y artistas (o se pega el enlace de un vídeo). Cada canción se puede **escuchar sin guardarla** con su pequeño reproductor, y con *Guardar* se queda en «Tus canciones» para siempre. Al abrir un álbum o un artista se ven sus canciones. Si algo está mal escrito, se busca lo más parecido. Las guardadas suenan con su vídeo, como las de YouTube Music.
 - **Favoritos y playlists** (Windows y Android; en el móvil, el menú se abre manteniendo pulsada una canción): el corazón junto a los controles marca la canción que suena como favorita. En la pestaña *Playlists* (o *Tus playlists* en la pantalla inicial) se crean, renombran y borran playlists y se les añaden canciones con casillas; también con clic derecho en cualquier portada o con el botón ＋ de los controles. Cada playlist se ve como **mosaico** de portadas (que con *Editar* se mueven y se agrandan; moverlas cambia el orden de la playlist) o como **lista** sencilla. *Reproducir* deja sonando solo esa playlist (en su orden si el aleatorio está apagado) y *Ver todas* vuelve a todas las canciones. Se guardan en `%LOCALAPPDATA%\Launcherito\playlists.json`.
 - **Inicio y buscador**: el botón *Inicio* vuelve al menú principal sin parar la música (y *Volver al reproductor* regresa). El buscador de arriba (o `Ctrl+F`) encuentra canciones por su nombre o su artista, sin importar mayúsculas ni tildes; al pulsar una, suena.
 
@@ -93,6 +93,7 @@
 | **1.10.1** | Android: opción de letra pequeña o grande y pantalla bien colocada con la letra del móvil aumentada ✅ |
 | **1.11** | YouTube Music, búsqueda en YouTube, favoritos y playlists, «Del momento», barra de reproducción y botón para actualizar ✅ |
 | **1.11.1** | Android: la app ya abre (se cerraba al arrancar en la versión publicada) ✅ |
+| **1.12** | Buscador nuevo: escuchar antes de guardar, álbumes y artistas, y búsqueda aproximada ✅ |
 | 2.0 | Menú de carga: una canción, varias o una carpeta entera |
 | 2.1 | Sistema de temas y personalización |
 | 2.2 | Visualizador y color dinámico |

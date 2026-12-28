@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -37,7 +38,11 @@ import io.github.sergio120602.launcherito.data.TrendingPlaylists
 import io.github.sergio120602.launcherito.data.TrendingWorker
 import io.github.sergio120602.launcherito.data.UserPlaylist
 import io.github.sergio120602.launcherito.data.UserPlaylists
+import io.github.sergio120602.launcherito.data.YouTubeCollection
+import io.github.sergio120602.launcherito.data.YouTubeFound
 import io.github.sergio120602.launcherito.data.YouTubeMusicLibrary
+import io.github.sergio120602.launcherito.data.YouTubeSearchKind
+import io.github.sergio120602.launcherito.data.SimilarText
 import io.github.sergio120602.launcherito.data.YouTubeLinks
 import io.github.sergio120602.launcherito.player.PlayerHolder
 import io.github.sergio120602.launcherito.player.YouTubeVideo
@@ -632,6 +637,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     fun togglePlay() = if (isPlaying) pause() else play()
 
     private fun play() {
+        pausePreview()   // desde la notificación se puede seguir con la música mientras se prueba una canción
         if (audioFromVideo) songVideo?.play() else player.play()
         isPlaying = true
     }
@@ -992,6 +998,21 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
             .filter { available(it.third) }   // un .mp3 guardado que ya no se puede abrir no se puede poner
             .take(MAX_SEARCH_RESULTS)
             .map { it.first }
+    }
+
+    /** Cuando nada coincide: las que más se parecen a lo escrito, por si está mal escrito. */
+    fun similarResults(): List<SearchResult> {
+        val query = searchQuery.trim()
+        val available = availability()
+        return searchCandidates()
+            .map { (key, title, artist) ->
+                SearchResult(key, title, artist, null) to max(SimilarText.score(query, title), SimilarText.score(query, "$title $artist"))
+            }
+            .filter { it.second >= SimilarText.SIMILAR }
+            .sortedWith(compareByDescending<Pair<SearchResult, Double>> { it.second }.thenComparator { a, b -> collator.compare(a.first.title, b.first.title) })
+            .map { it.first }
+            .filter { available(it.key) }
+            .take(MAX_SIMILAR_RESULTS)
     }
 
     /** Las canciones del mosaico y, además, las guardadas que aún no están cargadas. */
@@ -1589,13 +1610,22 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
 
     // ─────────────────────────────── Buscar en YouTube ───────────────────────────────
 
+    /** Lo que se ve en el buscador: una búsqueda, o las canciones de un álbum o de un artista. */
+    class YouTubePage(val title: String, val found: YouTubeFound, val status: String, val isArtist: Boolean = false) {
+        /** En un artista: sus álbumes (si no, sus canciones). */
+        var showAlbums by mutableStateOf(isArtist && found.tracks.isEmpty())
+
+        /** Por dónde iba, para volver al mismo sitio al salir de un álbum. */
+        val scroll = LazyListState()
+    }
+
     var youTubeOpen by mutableStateOf(false)
         private set
     var youTubeQuery by mutableStateOf("")
-    var youTubeVideos by mutableStateOf(false)   // pestaña Vídeos (si no, Canciones)
+    var youTubeKind by mutableStateOf(YouTubeSearchKind.Songs)   // la pestaña elegida
         private set
-    var youTubeResults by mutableStateOf<List<OnlineTrack>>(emptyList())
-        private set
+    /** La búsqueda y, encima, los álbumes y artistas que se van abriendo; «atrás» quita el último. */
+    val youTubePages = mutableStateListOf<YouTubePage>()
     var youTubeStatus by mutableStateOf("")
         private set
     var youTubeError by mutableStateOf(false)
@@ -1603,6 +1633,9 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     var youTubeBusy by mutableStateOf(false)
         private set
     private var youTubeVersion = 0   // descarta resultados de una búsqueda anterior que llegan tarde
+    // Lo ya buscado con el mismo texto en cada pestaña: al volver a una no se espera otra vez.
+    private val youTubeFound = HashMap<YouTubeSearchKind, YouTubePage>()
+    private var youTubeFoundText = ""
 
     /** Abre el panel; con texto, busca (o lee el enlace) al momento. */
     fun openYouTube(query: String? = null) {
@@ -1619,12 +1652,49 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         youTubeVersion++
         youTubeBusy = false
         youTubeOpen = false
+        closePreview()
     }
 
-    fun setYouTubeTab(videos: Boolean) {
-        if (youTubeVideos == videos) return
-        youTubeVideos = videos
-        if (youTubeQuery.isNotBlank() && YouTubeMusicLibrary.videoIdFromLink(youTubeQuery) == null) searchYouTube()
+    /** El botón «atrás»: sale del álbum o del artista y, si no hay ninguno abierto, cierra el panel. */
+    fun backInYouTube() {
+        if (youTubePages.size < 2) {
+            closeYouTube()
+            return
+        }
+        youTubeVersion++   // si se estaba abriendo otro, se descarta
+        youTubeBusy = false
+        stopPreview()
+        youTubePages.removeAt(youTubePages.lastIndex)
+        showYouTubeStatus(youTubePages.last().status)
+    }
+
+    /** Cambia de pestaña y repite la búsqueda escrita (o enseña la de antes, si es la misma). */
+    fun setYouTubeTab(kind: YouTubeSearchKind) {
+        if (youTubeKind == kind) return
+        youTubeKind = kind
+        val text = youTubeQuery.trim()
+        if (text.isEmpty() || YouTubeMusicLibrary.videoIdFromLink(text) != null) return
+        val known = youTubeFound[kind]
+        if (text == youTubeFoundText && known != null) {
+            youTubeVersion++
+            youTubeBusy = false
+            showYouTubeSearch(known)
+        } else {
+            searchYouTube()
+        }
+    }
+
+    private fun showYouTubeStatus(text: String, error: Boolean = false) {
+        youTubeStatus = text
+        youTubeError = error
+    }
+
+    /** Enseña una búsqueda, cerrando los álbumes y artistas que estuvieran abiertos. */
+    private fun showYouTubeSearch(page: YouTubePage) {
+        stopPreview()
+        youTubePages.clear()
+        youTubePages.add(page)
+        showYouTubeStatus(page.status)
     }
 
     /**
@@ -1635,6 +1705,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         val text = youTubeQuery.trim()
         if (text.isEmpty()) return
         val version = ++youTubeVersion
+        val kind = youTubeKind
         val videoId = YouTubeMusicLibrary.videoIdFromLink(text)
         if (videoId == null) {
             OnlineSongs.parseLink(text)?.let { link ->
@@ -1645,33 +1716,71 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         youTubeBusy = true
-        youTubeError = false
-        youTubeStatus = if (videoId != null) "Leyendo el vídeo…" else "Buscando «$text» en YouTube…"
+        showYouTubeStatus(if (videoId != null) "Leyendo el vídeo…" else "Buscando «$text» en YouTube…")
         viewModelScope.launch {
-            val results = try {
-                if (videoId != null) listOf(YouTubeMusicLibrary.loadVideo(videoId))
-                else YouTubeMusicLibrary.search(text, youTubeVideos)
+            val page = try {
+                if (videoId != null) {
+                    YouTubePage("", YouTubeFound(listOf(YouTubeMusicLibrary.loadVideo(videoId)), emptyList(), null), "Vídeo del enlace:")
+                } else {
+                    val found = YouTubeMusicLibrary.search(text, kind)
+                    YouTubePage(
+                        "", found,
+                        when {
+                            found.count == 0 -> "YouTube no ha encontrado nada para «$text»."
+                            found.corrected != null -> "No hay nada para «$text». Lo más parecido: «${found.corrected}»"
+                            else -> ""
+                        },
+                    )
+                }
             } catch (e: ListImportException) {
                 if (version == youTubeVersion) {
                     youTubeBusy = false
-                    youTubeError = true
-                    youTubeStatus = e.message ?: ""
+                    showYouTubeStatus(e.message ?: "", error = true)
                 }
                 return@launch
             }
             if (version != youTubeVersion) return@launch   // mientras tanto se ha buscado otra cosa o se ha cerrado
             youTubeBusy = false
-            youTubeResults = results
-            youTubeStatus = when {
-                results.isEmpty() -> "YouTube no ha encontrado nada para «$text»."
-                videoId != null -> "Vídeo del enlace:"
-                youTubeVideos -> "Vídeos:"
-                else -> "Canciones:"
+            if (videoId == null) {
+                if (text != youTubeFoundText) youTubeFound.clear()
+                youTubeFoundText = text
+                youTubeFound[kind] = page
             }
+            showYouTubeSearch(page)
         }
     }
 
-    /** El .mp3 cargado que es esta misma canción, si lo hay (entonces suena el archivo, que está entero). */
+    /** Abre un álbum o un artista de los resultados: sus canciones (y los álbumes del artista). */
+    fun openYouTubeCollection(item: YouTubeCollection) {
+        val version = ++youTubeVersion
+        youTubeBusy = true
+        showYouTubeStatus("Abriendo «${item.title}»…")
+        viewModelScope.launch {
+            val found = try {
+                if (item.isArtist) YouTubeMusicLibrary.loadArtist(item.id)
+                else YouTubeFound(YouTubeMusicLibrary.load("album", item.id).tracks, emptyList(), null)
+            } catch (e: ListImportException) {
+                if (version == youTubeVersion) {
+                    youTubeBusy = false
+                    showYouTubeStatus(e.message ?: "", error = true)
+                }
+                return@launch
+            }
+            if (version != youTubeVersion) return@launch
+            youTubeBusy = false
+            stopPreview()
+            val page = YouTubePage(item.title, found, if (item.isArtist) "" else item.detail, item.isArtist)
+            youTubePages.add(page)
+            showYouTubeStatus(page.status)
+        }
+    }
+
+    fun showArtistAlbums(albums: Boolean) {
+        stopPreview()
+        youTubePages.lastOrNull()?.showAlbums = albums
+    }
+
+    /** El .mp3 cargado que es esta misma canción, si lo hay (entonces no hace falta guardarla). */
     fun ownedMp3(track: OnlineTrack): String? = localSongs[OnlineSongs.matchKey(track.artists, track.title)]
 
     fun isSaved(key: String): Boolean {
@@ -1679,25 +1788,152 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         return key in library
     }
 
-    /** Guarda la canción en «Tus canciones» y la pone en el mosaico; con [play], además suena. */
-    fun addFromYouTube(track: OnlineTrack, play: Boolean) {
-        ownedMp3(track)?.let { mp3 ->
-            if (play) selectSong(mp3)
-            return
-        }
+    /** Guarda la canción en «Tus canciones» y la pone en el mosaico, sin ponerla a sonar. */
+    fun saveFromYouTube(track: OnlineTrack) {
         val key = track.key
-        val isNew = key !in library
         OnlineSongs.register(track)
         library.add(listOf(SavedSong.fromTrack(track)))
         updateLibraryButtons()
-        if (key !in tileByKey) addToPlaylist(listOf(key), startWith = if (play) key else null)
-        if (play && (playlist.current != key || !isPlaying)) selectSong(key)
-        showStatus(
-            if (isNew) "YouTube: +1 canción  ·  «${track.title}»" else "«${track.title}» ya estaba en tus canciones",
-            OnlineSource.YouTubeMusic,
-        )
-        youTubeError = false
-        youTubeStatus = if (play) "Suena «${track.title}»" else "«${track.title}» se ha guardado en «Tus canciones»"
+        // Con el mosaico vacío no se carga: empezaría a sonar sola. Queda en «Tus canciones».
+        if (playlist.count > 0 && key !in tileByKey) addToPlaylist(listOf(key))
+        showStatus("YouTube: +1 canción  ·  «${track.title}»", OnlineSource.YouTubeMusic)
+        showYouTubeStatus("«${track.title}» se ha guardado en «Tus canciones»")
+    }
+
+    // ───────────────────── Probar una canción del buscador ─────────────────────
+    // Usa su propio vídeo oculto: no toca la lista de reproducción ni «Tus canciones». Mientras tanto
+    // la música que sonaba se queda en pausa, y vuelve al cerrar el buscador.
+
+    /** Id del vídeo de la fila que se está probando. */
+    var previewId by mutableStateOf<String?>(null)
+        private set
+    var previewPlaying by mutableStateOf(false)
+        private set
+    var previewTime by mutableFloatStateOf(0f)
+        private set
+    /** 0 mientras no ha empezado a sonar. */
+    var previewDuration by mutableFloatStateOf(0f)
+        private set
+    /** Se reutiliza de una fila a otra; se libera al cerrar el buscador. */
+    var previewVideo by mutableStateOf<YouTubeVideo?>(null)
+        private set
+    private var previewAlternatives = false   // su vídeo no se deja ver fuera de YouTube: se prueban otros
+    private var previewSeeking = false
+    private var resumeAfterPreview = false    // sonaba música antes de probar
+
+    fun togglePreview(track: OnlineTrack) {
+        if (previewId != track.id) {
+            startPreview(track)
+            return
+        }
+        if (previewPlaying) {
+            pausePreview()
+        } else {
+            pauseForPreview()
+            previewPlaying = true
+            previewVideo?.play()
+        }
+    }
+
+    /** También al dejar la app: lo que se prueba no sigue sonando en segundo plano. */
+    fun pausePreview() {
+        if (!previewPlaying) return
+        previewPlaying = false
+        previewVideo?.pause()
+    }
+
+    /** Mientras se arrastra la barra manda el dedo; al soltarla se salta a ese segundo. */
+    fun seekPreview(seconds: Float, finished: Boolean) {
+        previewTime = seconds
+        previewSeeking = !finished
+        if (finished) previewVideo?.seek(seconds.toDouble())
+    }
+
+    /** No suenan dos cosas a la vez: la música se pausa y se recuerda para seguir después. */
+    private fun pauseForPreview() {
+        if (!isPlaying) return
+        pause()
+        resumeAfterPreview = true
+    }
+
+    private fun startPreview(track: OnlineTrack) {
+        pauseForPreview()
+        previewAlternatives = false
+        previewSeeking = false
+        previewTime = 0f
+        previewDuration = 0f
+        previewVideo?.let { current ->
+            current.hold()   // la anterior no vuelve a sonar mientras se carga esta
+            current.play()
+            current.load(listOf(track.id), 0.0)
+        }
+        previewTrack = track
+        previewId = track.id
+        previewPlaying = true
+        if (previewVideo == null) {
+            try {
+                previewVideo = createPreviewVideo().also { it.start(listOf(track.id), 0.0) }
+            } catch (_: Exception) {
+                stopPreview()   // el móvil no tiene WebView
+                showYouTubeStatus("Para escuchar las canciones hace falta «Android System WebView».", error = true)
+            }
+        }
+    }
+
+    private var previewTrack: OnlineTrack? = null
+
+    private fun createPreviewVideo(): YouTubeVideo {
+        val video = YouTubeVideo(context)
+        video.onProgress = { time, total ->
+            if (previewVideo === video && previewId != null && total > 0) {
+                previewDuration = total.toFloat()
+                if (!previewSeeking) previewTime = time.toFloat()
+            }
+        }
+        video.onEnded = {
+            if (previewVideo === video) previewPlaying = false   // ▶ la vuelve a poner desde el principio
+        }
+        video.onUnavailable = {
+            if (previewVideo === video) previewTrack?.let { tryOtherPreview(video, it) }
+        }
+        return video
+    }
+
+    /** Su vídeo no se puede ver fuera de YouTube: se prueba con otros de la misma canción, como al reproducirla. */
+    private fun tryOtherPreview(video: YouTubeVideo, track: OnlineTrack) {
+        val first = !previewAlternatives
+        previewAlternatives = true
+        viewModelScope.launch {
+            val others = if (first) YouTubeLinks.findVideos(track.key, track.mainArtist, track.title).filter { it != track.id } else emptyList()
+            if (previewVideo !== video || previewId != track.id) return@launch   // mientras tanto se ha probado otra o se ha cerrado
+            if (others.isNotEmpty()) {
+                video.load(others, 0.0)
+            } else {
+                stopPreview()
+                showYouTubeStatus(
+                    "«${track.title}» no se puede escuchar aquí: su autor no deja verla fuera de YouTube o no hay conexión.", error = true,
+                )
+            }
+        }
+    }
+
+    /** Para la prueba y deja su fila como estaba. La música no vuelve hasta cerrar el buscador. */
+    private fun stopPreview() {
+        if (previewId == null) return
+        previewId = null
+        previewTrack = null
+        previewPlaying = false
+        previewVideo?.hold()
+    }
+
+    /** Al cerrar el buscador: se libera el navegador y sigue la música que sonaba. */
+    private fun closePreview() {
+        stopPreview()
+        val video = previewVideo
+        previewVideo = null
+        video?.dispose()
+        if (resumeAfterPreview && !isPlaying) play()
+        resumeAfterPreview = false
     }
 
     // ─────────────────────────────── Del momento ───────────────────────────────
@@ -1915,12 +2151,14 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         PlayerHolder.onPrevious = null
         player.stop()
         player.clearMediaItems()
+        previewVideo?.dispose()
         disposeSongVideo()
         saveAll()
     }
 
     companion object {
         private const val MAX_SEARCH_RESULTS = 50
+        private const val MAX_SIMILAR_RESULTS = 8   // las parecidas, cuando nada coincide
         private const val LARGE_TEXT_KEY = "letraGrande"
 
         fun songs(count: Int) = if (count == 1) "1 canción" else "$count canciones"

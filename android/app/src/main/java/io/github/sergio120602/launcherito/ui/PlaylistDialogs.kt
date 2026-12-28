@@ -2,6 +2,24 @@ package io.github.sergio120602.launcherito.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import io.github.sergio120602.launcherito.data.YouTubeSearchKind
+import io.github.sergio120602.launcherito.data.YouTubeCollection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.runtime.key
+import androidx.compose.material3.Slider
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.MarqueeSpacing
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -286,55 +304,93 @@ private fun PickDialog(vm: LauncheritoViewModel) {
 }
 
 /**
- * Buscar en YouTube: canciones o vídeos (o el enlace de un vídeo). «Añadir» la guarda en «Tus
- * canciones» y en el mosaico; el triángulo, además, la pone a sonar. Suenan con su vídeo.
+ * Buscar en YouTube: canciones, vídeos, álbumes y artistas. Cada canción se puede escuchar sin
+ * guardarla, y con «Guardar» se queda en «Tus canciones». En el móvil lo de arriba ocupa lo justo
+ * para que se vean todas las canciones posibles.
  */
 @Composable
 private fun YouTubeDialog(vm: LauncheritoViewModel) {
-    Dialog(onDismissRequest = vm::closeYouTube, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFF121212), modifier = Modifier.fillMaxWidth(0.96f).fillMaxSize(0.9f)) {
-            Column(Modifier.padding(vertical = 16.dp)) {
-                Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val search = {
+        keyboard?.hide()   // tapa media lista
+        vm.searchYouTube()
+    }
+    Dialog(onDismissRequest = vm::backInYouTube, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            shape = RoundedCornerShape(20.dp), color = Color(0xFF121212),
+            modifier = Modifier.padding(horizontal = 8.dp).widthIn(max = 720.dp).fillMaxWidth().fillMaxHeight(0.97f),
+        ) {
+            Column(Modifier.padding(top = 6.dp)) {
+                Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.SmartDisplay, contentDescription = null, tint = YouTubeRed)
                     Spacer(Modifier.width(10.dp))
-                    Text("Buscar en YouTube", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Buscar en YouTube", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f))
+                    IconButton(onClick = vm::closeYouTube) { Icon(Icons.Rounded.Close, contentDescription = "Cerrar") }
                 }
+                // Una sola línea que va pasando hacia la derecha (velocidad negativa) sin parar.
                 Text(
-                    "Busca una canción o un artista, o pega el enlace de un vídeo. Las que añadas se quedan en «Tus canciones» " +
-                        "y suenan con su vídeo de YouTube.",
-                    color = Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                    "Busca una canción, un álbum o un artista, o pega el enlace de un vídeo.  Pulsa ▶ para escuchar una canción sin " +
+                        "guardarla, y Guardar para quedártela en «Tus canciones».  Abre un álbum o un artista para ver sus canciones.",
+                    color = Muted, fontSize = 12.sp, maxLines = 1, softWrap = false,
+                    modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().basicMarquee(
+                        iterations = Int.MAX_VALUE, repeatDelayMillis = 0, initialDelayMillis = 1500,
+                        spacing = MarqueeSpacing(60.dp), velocity = (-35).dp,
+                    ),
                 )
                 OutlinedTextField(
                     value = vm.youTubeQuery,
                     onValueChange = { vm.youTubeQuery = it },
                     singleLine = true,
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    placeholder = { Text("Canción, artista o enlace de YouTube") },
+                    placeholder = { Text("Canción, álbum, artista o enlace", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    trailingIcon = {
+                        IconButton(onClick = search, enabled = !vm.youTubeBusy) {
+                            Icon(Icons.Rounded.Search, contentDescription = "Buscar", tint = YouTubeRed)
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { vm.searchYouTube() }),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    keyboardActions = KeyboardActions(onSearch = { search() }),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                 )
-                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TabChip("Canciones", !vm.youTubeVideos) { vm.setYouTubeTab(false) }
-                    TabChip("Vídeos", vm.youTubeVideos) { vm.setYouTubeTab(true) }
-                    Spacer(Modifier.weight(1f))
-                    Button(
-                        onClick = vm::searchYouTube, enabled = !vm.youTubeBusy,
-                        colors = ButtonDefaults.buttonColors(containerColor = YouTubeRed, contentColor = Color.White),
-                    ) { Text("Buscar") }
+                val page = vm.youTubePages.lastOrNull()
+                if (page != null && vm.youTubePages.size > 1) {
+                    YouTubePageBar(vm, page)
+                } else {
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        YouTubeSearchKind.entries.forEach { kind -> TabChip(kind.label, vm.youTubeKind == kind) { vm.setYouTubeTab(kind) } }
+                    }
                 }
-                if (vm.youTubeBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), color = YouTubeRed)
+                if (vm.youTubeBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), color = YouTubeRed)
                 if (vm.youTubeStatus.isNotEmpty()) {
                     Text(
-                        vm.youTubeStatus, fontSize = 13.sp, color = if (vm.youTubeError) DangerRed else Muted,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                        vm.youTubeStatus, fontSize = 12.sp, color = if (vm.youTubeError) DangerRed else Muted,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
-                LazyColumn(Modifier.weight(1f)) {
-                    items(vm.youTubeResults, key = { it.id }) { track -> YouTubeRow(vm, track) }
+                if (page != null) {
+                    key(page, page.showAlbums) {
+                        val state = if (page.isArtist && page.showAlbums) rememberLazyListState() else page.scroll
+                        LazyColumn(Modifier.weight(1f), state = state) {
+                            // En una búsqueda solo hay una de las dos cosas; en un artista se elige con sus pestañas.
+                            if (!page.isArtist || !page.showAlbums) items(page.found.tracks, key = { it.id }) { YouTubeRow(vm, it) }
+                            if (!page.isArtist || page.showAlbums) items(page.found.collections, key = { it.id }) { YouTubeCollectionRow(vm, it) }
+                        }
+                    }
                 }
-                TextButton(onClick = vm::closeYouTube, modifier = Modifier.align(Alignment.End).padding(end = 8.dp)) { Text("Cerrar") }
             }
+        }
+    }
+}
+
+/** Dentro de un álbum o de un artista: volver, su nombre y, en un artista, canciones o álbumes. */
+@Composable
+private fun YouTubePageBar(vm: LauncheritoViewModel, page: LauncheritoViewModel.YouTubePage) {
+    Row(Modifier.padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = vm::backInYouTube) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver") }
+        Text(page.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (page.isArtist) {
+            TabChip("Canciones", !page.showAlbums) { vm.showArtistAlbums(false) }
+            TabChip("Álbumes", page.showAlbums) { vm.showArtistAlbums(true) }
         }
     }
 }
@@ -342,49 +398,90 @@ private fun YouTubeDialog(vm: LauncheritoViewModel) {
 @Composable
 private fun TabChip(text: String, active: Boolean, onClick: () -> Unit) {
     Text(
-        text, fontSize = 14.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+        text, fontSize = 14.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1,
         color = if (active) Color.White else Muted,
         modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(if (active) Accent.copy(alpha = 0.35f) else Color.Transparent)
-            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
     )
 }
 
-/** Un resultado: imagen, título, artista y duración, el triángulo para escucharla ya y «Añadir». */
+/**
+ * Una canción: imagen, título y artista, ▶ para probarla y «Guardar». Mientras se prueba, debajo sale
+ * su barra (en el móvil no cabe al lado).
+ */
 @Composable
 private fun YouTubeRow(vm: LauncheritoViewModel, track: OnlineTrack) {
     val mp3 = vm.ownedMp3(track)
     val saved = vm.isSaved(track.key)
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        SmallCover(YouTubeMusicLibrary.thumbnailUrl(track), 52.dp)
+    val active = vm.previewId == track.id
+    Column(Modifier.fillMaxWidth().background(if (active) Color(0xFF1E1E1E) else Color.Transparent)) {
+        Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            SmallCover(YouTubeMusicLibrary.thumbnailUrl(track), 46.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(track.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    (if (track.durationMs > 0) "${formatTime(track.durationMs / 1000f)}  ·  " else "") + track.artists,
+                    color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val playing = active && vm.previewPlaying
+            IconButton(onClick = { vm.togglePreview(track) }) {
+                Icon(
+                    if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (playing) "Pausar ${track.title}" else "Escuchar ${track.title} sin guardarla",
+                    tint = if (active) Accent else Color.White, modifier = Modifier.size(28.dp),
+                )
+            }
+            Button(
+                onClick = { vm.saveFromYouTube(track) },
+                enabled = mp3 == null && !saved,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = YouTubeRed, contentColor = Color.White,
+                    disabledContainerColor = Color(0xFF2A2A2A), disabledContentColor = Muted,
+                ),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    when {
+                        mp3 != null -> "En .mp3"
+                        saved -> "Guardada"
+                        else -> "Guardar"
+                    },
+                    fontSize = 12.sp, maxLines = 1,
+                )
+            }
+        }
+        if (active) {
+            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                val ready = vm.previewDuration > 0
+                Text(if (ready) formatTime(vm.previewTime) else "…", color = Muted, fontSize = 11.sp)
+                Slider(
+                    value = vm.previewTime.coerceIn(0f, vm.previewDuration.coerceAtLeast(1f)),
+                    onValueChange = { vm.seekPreview(it, finished = false) },
+                    onValueChangeFinished = { vm.seekPreview(vm.previewTime, finished = true) },
+                    valueRange = 0f..vm.previewDuration.coerceAtLeast(1f), enabled = ready,
+                    modifier = Modifier.weight(1f).height(32.dp).padding(horizontal = 8.dp),
+                )
+                Text(if (ready) formatTime(vm.previewDuration) else "", color = Muted, fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+/** Un álbum o un artista: al pulsarlo se ven sus canciones. */
+@Composable
+private fun YouTubeCollectionRow(vm: LauncheritoViewModel, item: YouTubeCollection) {
+    Row(
+        Modifier.fillMaxWidth().clickable { vm.openYouTubeCollection(item) }.padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(if (item.isArtist) Modifier.clip(CircleShape) else Modifier) { SmallCover(item.imageUrl, 50.dp) }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(track.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                track.artists + if (track.durationMs > 0) "  ·  ${formatTime(track.durationMs / 1000f)}" else "",
-                color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            Text(item.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.detail, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        IconButton(onClick = { vm.addFromYouTube(track, play = true) }) {
-            Icon(Icons.Rounded.PlayArrow, contentDescription = "Escuchar ahora (también se guarda)")
-        }
-        val enabled = mp3 == null && !saved
-        Button(
-            onClick = { vm.addFromYouTube(track, play = false) },
-            enabled = enabled,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = YouTubeRed, contentColor = Color.White,
-                disabledContainerColor = Color(0xFF2A2A2A), disabledContentColor = Muted,
-            ),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-        ) {
-            Text(
-                when {
-                    mp3 != null -> "Ya en .mp3"
-                    saved -> "✓ Guardada"
-                    else -> "Añadir"
-                },
-                fontSize = 13.sp, maxLines = 1,
-            )
-        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Muted)
     }
 }

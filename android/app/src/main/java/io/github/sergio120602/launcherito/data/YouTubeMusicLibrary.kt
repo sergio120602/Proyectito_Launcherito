@@ -8,6 +8,24 @@ import org.json.JSONObject
 import android.net.Uri
 import java.io.IOException
 
+/** Qué se busca en YouTube: una pestaña del buscador. [filter]: sus letras en el filtro de YouTube Music. */
+enum class YouTubeSearchKind(val label: String, val filter: String) {
+    Songs("Canciones", "II"), Videos("Vídeos", "IQ"), Albums("Álbumes", "IY"), Artists("Artistas", "Ig")
+}
+
+/** Un álbum o un artista de YouTube Music, que se abre para ver sus canciones. */
+data class YouTubeCollection(val id: String, val title: String, val detail: String, val isArtist: Boolean, val imageUrl: String?)
+
+/** Lo encontrado: canciones, o álbumes y artistas. [corrected]: lo que se ha buscado en lugar de lo escrito. */
+data class YouTubeFound(val tracks: List<OnlineTrack>, val collections: List<YouTubeCollection>, val corrected: String?) {
+    val count: Int get() = tracks.size + collections.size
+
+    /** Si algún resultado tiene que ver con lo buscado (YouTube devuelve algo aunque no haya nada). */
+    fun resembles(query: String): Boolean =
+        tracks.any { SimilarText.score(query, "${it.title} ${it.artists}") >= 0.8 } ||
+            collections.any { SimilarText.score(query, "${it.title} ${it.detail}") >= 0.8 }
+}
+
 /**
  * Lee listas y álbumes de YouTube Music sin cuenta ni clave, con el mismo servicio que usa su web
  * (music.youtube.com/youtubei/v1/browse): da el título, los artistas, la duración, la portada y el
@@ -23,11 +41,16 @@ object YouTubeMusicLibrary {
     /** Resultados que se muestran de una búsqueda (los de la primera página de YouTube Music). */
     const val MAX_SEARCH_RESULTS = 20
 
+    /** Canciones que se leen de un artista (una petición). */
+    private const val MAX_ARTIST_TRACKS = 100
+
     private const val BROWSE_URL = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false"
     private const val SEARCH_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
-    // Filtros de la búsqueda de YouTube Music: solo canciones o solo vídeos (los mismos que usa su web).
-    private const val SONGS_FILTER = "EgWKAQIIAWoMEA4QChADEAQQCRAF"
-    private const val VIDEOS_FILTER = "EgWKAQIQAWoMEA4QChADEAQQCRAF"
+    private const val SUGGESTIONS_URL = "https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false"
+    // Filtro de la búsqueda (el mismo que usa su web): entre las dos partes van dos letras que dicen
+    // si se buscan canciones, vídeos, álbumes o artistas.
+    private const val SEARCH_FILTER_START = "EgWKAQ"
+    private const val SEARCH_FILTER_END = "AWoMEA4QChADEAQQCRAF"
     // Versión del cliente web de YouTube Music con la que se presenta la petición. Si YouTube dejara
     // de aceptarla, basta con poner una más reciente (se ve en las peticiones de music.youtube.com).
     private const val CLIENT_VERSION = "1.20241106.01.00"
@@ -76,23 +99,94 @@ object YouTubeMusicLibrary {
     fun videoIdFromLink(text: String?): String? = text?.let { videoLinkPattern.find(it)?.groups?.get("id")?.value }
 
     /**
-     * Busca en YouTube Music: solo canciones (con la portada de su álbum) o solo vídeos (videoclips,
-     * directos, versiones…). Las canciones encontradas no se registran hasta que se añaden.
+     * Busca en YouTube Music canciones, vídeos, álbumes o artistas. Si no hay nada con lo escrito (o lo
+     * que hay no se le parece), busca lo más parecido: primero la corrección que propone YouTube y luego
+     * sus sugerencias; entonces [YouTubeFound.corrected] dice qué se ha buscado de verdad.
+     * Las canciones encontradas no se registran hasta que se guardan.
      */
     @Throws(ListImportException::class)
-    suspend fun search(query: String, videos: Boolean): List<OnlineTrack> = withContext(Dispatchers.IO) {
+    suspend fun search(query: String, kind: YouTubeSearchKind): YouTubeFound = withContext(Dispatchers.IO) {
+        val (found, suggestion) = searchOnce(query, kind)
+        if (found.count > 0 && (suggestion == null || found.resembles(query))) return@withContext found
+
+        val others = if (suggestion != null) listOf(suggestion) else suggestions(query).take(3)
+        for (other in others) {
+            if (other.equals(query, ignoreCase = true)) continue
+            val similar = searchOnce(other, kind).first
+            if (similar.count > 0) return@withContext similar.copy(corrected = similar.corrected ?: other)
+        }
+        found
+    }
+
+    /** Una búsqueda y, si YouTube la propone, la forma en que cree que se escribe («Quizás quisiste decir…»). Bloquea. */
+    private fun searchOnce(query: String, kind: YouTubeSearchKind): Pair<YouTubeFound, String?> {
         val page = post(
             SEARCH_URL,
-            mapOf("query" to query, "params" to if (videos) VIDEOS_FILTER else SONGS_FILTER),
+            mapOf("query" to query, "params" to SEARCH_FILTER_START + kind.filter + SEARCH_FILTER_END),
             "No se ha podido buscar en YouTube. Inténtalo otra vez dentro de un rato.",
             "YouTube ha cambiado su forma de responder y no se puede leer la búsqueda.",
         )
-        val seen = HashSet<String>()
-        findAll(page, "musicResponsiveListItemRenderer").filterIsInstance<JSONObject>()
-            .mapNotNull { readTrack(it)?.first }
-            .filter { seen.add(it.id) }
-            .take(MAX_SEARCH_RESULTS)
-            .toList()
+        val items = findAll(page, "musicResponsiveListItemRenderer").filterIsInstance<JSONObject>()
+        val songs = kind == YouTubeSearchKind.Songs || kind == YouTubeSearchKind.Videos
+        val found = YouTubeFound(
+            if (songs) items.mapNotNull { readTrack(it)?.first }.distinctBy { it.id }.take(MAX_SEARCH_RESULTS).toList() else emptyList(),
+            if (songs) emptyList() else items.mapNotNull(::readCollection).distinctBy { it.id }.take(MAX_SEARCH_RESULTS).toList(),
+            correctedQuery(page, "showingResultsForRenderer"),   // YouTube ya la ha corregido él
+        )
+        return found to correctedQuery(page, "didYouMeanRenderer")
+    }
+
+    private fun correctedQuery(root: JSONObject, renderer: String): String? =
+        findAll(root, renderer).flatMap { findAll(it, "correctedQuery") }.map(::textOf).firstOrNull { it.isNotEmpty() }
+
+    /** Lo que propone YouTube Music mientras se escribe: entiende también lo mal escrito. Bloquea. */
+    private fun suggestions(query: String): List<String> {
+        val page = post(
+            SUGGESTIONS_URL, mapOf("input" to query),
+            "No se ha podido buscar en YouTube. Inténtalo otra vez dentro de un rato.",
+            "YouTube ha cambiado su forma de responder y no se puede leer la búsqueda.",
+        )
+        return findAll(page, "searchSuggestionRenderer").flatMap { findAll(it, "query") }.filterIsInstance<String>().distinct().toList()
+    }
+
+    /**
+     * Un álbum o un artista de una búsqueda ("Álbum • Nightwish • 2004") o de la página de un artista
+     * (tarjeta con la portada y "Single • 2024"); null si es otra cosa.
+     */
+    private fun readCollection(item: JSONObject): YouTubeCollection? {
+        val id = findAll(item.opt("navigationEndpoint"), "browseId").filterIsInstance<String>().firstOrNull() ?: return null
+        val isArtist = id.startsWith("UC")
+        if (!isArtist && !id.startsWith("MPREb_")) return null
+
+        val flex = item.optJSONArray("flexColumns")
+        val title = textOf(if (flex != null) flex.opt(0) else item.opt("title"))
+        val detail = textOf(if (flex != null) flex.opt(1) else item.opt("subtitle"))
+        if (title.isEmpty()) return null
+        val image = findAll(item.opt("thumbnail") ?: item.opt("thumbnailRenderer"), "url").filterIsInstance<String>().lastOrNull()
+        return YouTubeCollection(id, title, detail.replace(" • ", "  ·  "), isArtist, image?.let { thumbSizePattern.replace(it, "=w120-h120") })
+    }
+
+    /** Un artista: sus canciones más escuchadas (hasta 100) y sus álbumes, singles y EP. */
+    @Throws(ListImportException::class)
+    suspend fun loadArtist(id: String): YouTubeFound = withContext(Dispatchers.IO) {
+        val page = browse("browseId", id, "No se encuentra ese artista en YouTube Music.")
+        // Entre sus tarjetas hay también artistas parecidos y listas: solo interesan los álbumes.
+        val albums = findAll(page, "musicTwoRowItemRenderer").filterIsInstance<JSONObject>().mapNotNull(::readCollection)
+            .filter { !it.isArtist }.distinctBy { it.id }.toList()
+        // En la página solo salen 5 canciones; las demás están en la lista a la que lleva su título.
+        val shelf = findAll(page, "musicShelfRenderer").firstOrNull()
+        var tracks = findAll(shelf, "musicResponsiveListItemRenderer").filterIsInstance<JSONObject>()
+            .mapNotNull { readTrack(it)?.first }.distinctBy { it.id }.toList()
+        val topSongs = findAll(shelf, "browseId").filterIsInstance<String>().firstOrNull { it.startsWith("VL") }
+        if (topSongs != null) {
+            try {
+                val list = load("playlist", topSongs.removePrefix("VL"), MAX_ARTIST_TRACKS)
+                if (list.tracks.size > tracks.size) tracks = list.tracks
+            } catch (_: ListImportException) {
+                // Se quedan las 5 de su página.
+            }
+        }
+        YouTubeFound(tracks, albums, null)
     }
 
     /**
@@ -130,9 +224,9 @@ object YouTubeMusicLibrary {
         return name.trim()
     }
 
-    /** Descarga la lista o el álbum (hasta [MAX_TRACKS] canciones). */
+    /** Descarga la lista o el álbum (hasta [maxTracks] canciones). */
     @Throws(ListImportException::class)
-    suspend fun load(type: String, linkId: String): OnlineList = withContext(Dispatchers.IO) {
+    suspend fun load(type: String, linkId: String, maxTracks: Int = MAX_TRACKS): OnlineList = withContext(Dispatchers.IO) {
         var id = linkId
         var name: String? = null
         if (type == "album") {
@@ -165,7 +259,7 @@ object YouTubeMusicLibrary {
         val contents = shelf?.optJSONArray("contents") ?: throw ListImportException(notFound)
         var token = reader.read(contents)
         // Las siguientes, de 100 en 100.
-        while (token != null && reader.tracks.size < MAX_TRACKS) {
+        while (token != null && reader.tracks.size < maxTracks) {
             val next = browse("continuation", token, notFound)
             val items = findAll(next, "continuationItems").filterIsInstance<JSONArray>().firstOrNull()
             token = items?.let { reader.read(it) }
@@ -328,6 +422,9 @@ object YouTubeMusicLibrary {
             throw ListImportException(unreadable)
         }
     }
+
+    /** Texto entero de un elemento con "runs", sin espacios alrededor. */
+    private fun textOf(element: Any?): String = runs(element).joinToString("") { it.optString("text") }.trim()
 
     /** Partes ("runs") de un texto de YouTube Music: {"runs":[{"text":"…"},…]}, también dentro de una columna. */
     private fun runs(element: Any?): Sequence<JSONObject> =

@@ -1010,7 +1010,8 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Busca por el nombre de la canción (y por el artista) sin distinguir mayúsculas ni tildes, entre
-    /// las cargadas y las guardadas en «Tus canciones». Primero las que empiezan por lo escrito.
+    /// las cargadas y las guardadas en «Tus canciones». Primero las que empiezan por lo escrito. Si no
+    /// coincide ninguna, salen las que más se parecen.
     /// </summary>
     private void UpdateSearch()
     {
@@ -1042,9 +1043,21 @@ public partial class MainWindow : Window
 
         if (matches.Count == 0)
         {
+            // Nada coincide: las que más se parecen, por si está mal escrito.
+            matches = SearchCandidates()
+                .Select(song => (song.Key, song.Title, song.Artist, Score: Math.Max(
+                    SimilarText.Score(query, song.Title), SimilarText.Score(query, $"{song.Title} {song.Artist}"))))
+                .Where(song => song.Score >= SimilarText.Similar)
+                .OrderByDescending(song => song.Score)
+                .ThenBy(song => song.Title, StringComparer.CurrentCultureIgnoreCase)
+                .Where(song => _tiles.ContainsKey(song.Key) || OnlineSongs.IsOnline(song.Key) || File.Exists(song.Key))
+                .Take(MaxSimilarResults)
+                .Select(song => (song.Key, song.Title, song.Artist, At: -1, Length: 0, InArtist: false))
+                .ToList();
             SearchResults.Children.Add(new TextBlock
             {
-                Text = $"Ninguna canción se llama «{query}»",
+                Text = matches.Count == 0 ? $"Ninguna canción se llama «{query}»"
+                                          : $"Ninguna se llama «{query}». Se parecen:",
                 Foreground = (Brush)FindResource("Muted"),
                 Margin = new Thickness(14, 10, 14, 10),
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -1064,6 +1077,7 @@ public partial class MainWindow : Window
     }
 
     private const int MaxSearchResults = 50;
+    private const int MaxSimilarResults = 8;   // las parecidas, cuando nada coincide
 
     /// <summary>Las canciones del mosaico y, además, las guardadas que aún no están cargadas.</summary>
     private IEnumerable<(string Key, string Title, string Artist)> SearchCandidates()
@@ -1901,6 +1915,7 @@ public partial class MainWindow : Window
         _animator.Stop();
         _listAnimator?.Stop();
         _trendingTimer.Stop();
+        DisposePreview();
         DisposeSongVideo();
         _catalog.Save();
         _library.Save();

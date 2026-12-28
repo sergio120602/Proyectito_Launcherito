@@ -438,7 +438,8 @@ fun BottomBar(vm: LauncheritoViewModel, modifier: Modifier = Modifier, onGoToSon
 private fun SearchResults(vm: LauncheritoViewModel) {
     if (vm.searchQuery.isBlank()) return
     val focus = LocalFocusManager.current
-    val results = vm.searchResults()
+    val exact = vm.searchResults()
+    val results = exact.ifEmpty { vm.similarResults() }
     Surface(
         color = Color(0xFF161616),
         shape = RoundedCornerShape(16.dp),
@@ -447,10 +448,10 @@ private fun SearchResults(vm: LauncheritoViewModel) {
     ) {
         val query = vm.searchQuery.trim()
         LazyColumn {
-            if (results.isEmpty()) {
+            if (exact.isEmpty()) {
                 item {
                     Text(
-                        "Ninguna canción tuya se llama «$query»", color = Muted,
+                        if (results.isEmpty()) "Ninguna canción tuya se llama «$query»" else "Ninguna se llama «$query». Se parecen:", color = Muted,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(16.dp),
                     )
                 }

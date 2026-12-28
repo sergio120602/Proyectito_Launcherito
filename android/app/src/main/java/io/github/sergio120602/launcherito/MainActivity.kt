@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         controller?.let(MediaController::releaseFuture)
         controller = null
+        if (!isChangingConfigurations) vm.pausePreview()   // al girar la pantalla sigue sonando
         vm.saveAll()
         super.onStop()
     }
@@ -89,6 +90,10 @@ private fun LauncheritoScreen(vm: LauncheritoViewModel, onLoadFiles: () -> Unit)
         val video = vm.songVideo
         if (video != null && vm.videoHost == VideoHost.Hidden) {
             key(video) { VideoSurface(video, visible = false, modifier = Modifier.size(400.dp, 225.dp)) }
+        }
+        // Y otro igual para la canción que se está probando en el buscador de YouTube.
+        vm.previewVideo?.let { preview ->
+            key(preview) { VideoSurface(preview, visible = false, modifier = Modifier.size(400.dp, 225.dp)) }
         }
         Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
             if (vm.playerVisible) PlayerScreen(vm, onLoadFiles) else StartScreen(vm, onLoadFiles)

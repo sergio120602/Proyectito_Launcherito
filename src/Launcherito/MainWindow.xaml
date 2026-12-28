@@ -576,6 +576,9 @@
              en el menú principal; YouTube pide al menos 200 px de alto para reproducir. -->
         <Border x:Name="HiddenVideoHost" Width="400" Height="225" Opacity="0" IsHitTestVisible="False"
                 Panel.ZIndex="-1" HorizontalAlignment="Left" VerticalAlignment="Bottom"/>
+        <!-- Otro igual para la canción que se está probando en el buscador de YouTube -->
+        <Border x:Name="PreviewVideoHost" Width="400" Height="225" Opacity="0" IsHitTestVisible="False"
+                Panel.ZIndex="-1" HorizontalAlignment="Right" VerticalAlignment="Bottom"/>
 
         <!-- Pantalla inicial: canciones del PC, las guardadas, borrarlas o una lista de Spotify o YouTube Music -->
         <StackPanel x:Name="StartPanel" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -1121,11 +1124,12 @@
             </Border>
         </Grid>
 
-        <!-- Panel Buscar en YouTube: canciones o vídeos (o el enlace de un vídeo) que se añaden a «Tus canciones» -->
+        <!-- Panel Buscar en YouTube: canciones, vídeos, álbumes y artistas (o el enlace de un vídeo). Cada
+             canción se puede escuchar sin guardarla, y con Guardar se queda en «Tus canciones» -->
         <Grid x:Name="YouTubeOverlay" Background="#CC000000" Visibility="Collapsed" Focusable="True"
-              KeyDown="YouTubeOverlay_KeyDown">
-            <Border Background="#161616" CornerRadius="18" Padding="28,24" Margin="20"
-                    MaxWidth="720" VerticalAlignment="Center">
+              FocusVisualStyle="{x:Null}" KeyDown="YouTubeOverlay_KeyDown">
+            <Border Background="#161616" CornerRadius="18" Padding="28,20,28,16" Margin="20"
+                    MaxWidth="780" MaxHeight="860">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -1134,7 +1138,6 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="&#xE714;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="22"
@@ -1142,32 +1145,67 @@
                         <TextBlock Text="Buscar en YouTube" FontSize="22" FontWeight="SemiBold" Margin="12,0,0,0"
                                    VerticalAlignment="Center"/>
                     </StackPanel>
-                    <TextBlock Grid.Row="1" Margin="0,8,0,0" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
-                               Text="Busca una canción o un artista, o pega el enlace de un vídeo. Las que añadas se quedan en «Tus canciones» y suenan con su vídeo de YouTube, como las de YouTube Music."/>
-                    <Grid Grid.Row="2" Margin="0,16,0,0">
+                    <Button x:Name="YouTubeCloseButton" Style="{StaticResource IconButton}" Width="36" Height="36" FontSize="14"
+                            Content="&#xE711;" ToolTip="Cerrar (Esc)" AutomationProperties.Name="Cerrar"
+                            HorizontalAlignment="Right" Click="YouTubeClose_Click"/>
+                    <!-- La explicación, en una sola línea que va pasando (dos copias seguidas, para que no haya corte) -->
+                    <Canvas x:Name="YouTubeHelp" Grid.Row="1" Height="20" Margin="0,6,0,0" ClipToBounds="True">
+                        <StackPanel x:Name="YouTubeHelpTexts" Orientation="Horizontal">
+                            <StackPanel.RenderTransform>
+                                <TranslateTransform x:Name="YouTubeHelpShift"/>
+                            </StackPanel.RenderTransform>
+                            <StackPanel.Resources>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="FontSize" Value="13"/>
+                                    <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+                                    <Setter Property="Margin" Value="0,0,70,0"/>
+                                </Style>
+                            </StackPanel.Resources>
+                            <TextBlock x:Name="YouTubeHelpText"
+                                       Text="Busca una canción, un álbum o un artista, o pega el enlace de un vídeo.  Pulsa ▶ para escuchar una canción sin guardarla, y Guardar para quedártela en «Tus canciones».  Abre un álbum o un artista para ver sus canciones."/>
+                            <TextBlock Text="{Binding Text, ElementName=YouTubeHelpText}"/>
+                        </StackPanel>
+                    </Canvas>
+                    <Grid Grid.Row="2" Margin="0,12,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBox x:Name="YouTubeQueryBox" Style="{StaticResource SearchBox}" FontSize="14"
-                                 Tag="Canción, artista o enlace de YouTube…" AutomationProperties.Name="Buscar en YouTube"
+                                 Tag="Canción, álbum, artista o enlace de YouTube…" AutomationProperties.Name="Buscar en YouTube"
                                  KeyDown="YouTubeQueryBox_KeyDown"/>
                         <Button x:Name="YouTubeSearchGo" Grid.Column="1" Style="{StaticResource YouTubeMusicButton}"
                                 Content="Buscar" Margin="10,0,0,0" Click="YouTubeSearchGo_Click"/>
                     </Grid>
-                    <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,14,0,0">
+                    <!-- Qué se busca -->
+                    <StackPanel x:Name="YouTubeTabs" Grid.Row="3" Orientation="Horizontal" Margin="0,12,0,0">
                         <Button x:Name="YouTubeSongsTab" Style="{StaticResource TabButton}" Content="Canciones" Tag="Active"
                                 ToolTip="Canciones de álbumes, con su portada" Click="YouTubeSongsTab_Click"/>
                         <Button x:Name="YouTubeVideosTab" Style="{StaticResource TabButton}" Content="Vídeos"
                                 ToolTip="Videoclips, directos, versiones…" Click="YouTubeVideosTab_Click"/>
+                        <Button x:Name="YouTubeAlbumsTab" Style="{StaticResource TabButton}" Content="Álbumes"
+                                ToolTip="Álbumes y EP: al abrir uno se ven sus canciones" Click="YouTubeAlbumsTab_Click"/>
+                        <Button x:Name="YouTubeArtistsTab" Style="{StaticResource TabButton}" Content="Artistas"
+                                ToolTip="Al abrir uno se ven sus canciones y sus álbumes" Click="YouTubeArtistsTab_Click"/>
                     </StackPanel>
-                    <TextBlock x:Name="YouTubeStatus" Grid.Row="4" Margin="4,10,0,4" FontSize="13" TextWrapping="Wrap"
+                    <!-- Dentro de un álbum o de un artista: volver, su nombre y, en un artista, canciones o álbumes -->
+                    <DockPanel x:Name="YouTubePageBar" Grid.Row="3" Margin="0,12,0,0" Visibility="Collapsed">
+                        <Button x:Name="YouTubeBackButton" Style="{StaticResource PillButton}" Content="‹  Volver"
+                                Click="YouTubeBack_Click"/>
+                        <StackPanel x:Name="YouTubeArtistTabs" DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="YouTubeArtistSongsTab" Style="{StaticResource TabButton}" Click="YouTubeArtistSongsTab_Click"/>
+                            <Button x:Name="YouTubeArtistAlbumsTab" Style="{StaticResource TabButton}" Margin="0"
+                                    Click="YouTubeArtistAlbumsTab_Click"/>
+                        </StackPanel>
+                        <TextBlock x:Name="YouTubePageTitle" FontSize="17" FontWeight="SemiBold" Margin="14,0"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
+                    <TextBlock x:Name="YouTubeStatus" Grid.Row="4" Margin="4,10,0,0" FontSize="13" TextWrapping="Wrap"
                                Foreground="{StaticResource Muted}"/>
-                    <ScrollViewer x:Name="YouTubeScroll" Grid.Row="5" MaxHeight="430" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="YouTubeScroll" Grid.Row="5" Margin="0,8,0,0" VerticalScrollBarVisibility="Auto"
+                                  Focusable="False">
                         <StackPanel x:Name="YouTubeResults"/>
                     </ScrollViewer>
-                    <Button Grid.Row="6" Style="{StaticResource LinkButton}" Content="Cerrar" FontSize="14"
-                            HorizontalAlignment="Right" Margin="0,16,0,0" Click="YouTubeClose_Click"/>
                 </Grid>
             </Border>
         </Grid>

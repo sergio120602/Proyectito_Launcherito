@@ -5,6 +5,24 @@ using System.Text.RegularExpressions;
 
 namespace Launcherito;
 
+/// <summary>Qué se busca en YouTube: una pestaña del buscador.</summary>
+public enum YouTubeSearchKind { Songs, Videos, Albums, Artists }
+
+/// <summary>Un álbum o un artista de YouTube Music, que se abre para ver sus canciones.</summary>
+public sealed record YouTubeCollection(string Id, string Title, string Detail, bool IsArtist, string? ImageUrl);
+
+/// <summary>Lo encontrado: canciones, o álbumes y artistas. Corrected: lo que se ha buscado en lugar de lo escrito.</summary>
+public sealed record YouTubeFound(IReadOnlyList<OnlineTrack> Tracks, IReadOnlyList<YouTubeCollection> Collections,
+                                  string? Corrected)
+{
+    public int Count => Tracks.Count + Collections.Count;
+
+    /// <summary>Si algún resultado tiene que ver con lo buscado (YouTube devuelve algo aunque no haya nada).</summary>
+    public bool Resembles(string query) =>
+        Tracks.Any(track => SimilarText.Score(query, $"{track.Title} {track.Artists}") >= 0.8) ||
+        Collections.Any(item => SimilarText.Score(query, $"{item.Title} {item.Detail}") >= 0.8);
+}
+
 /// <summary>
 /// Lee listas y álbumes de YouTube Music sin cuenta ni clave, con el mismo servicio que usa su web
 /// (music.youtube.com/youtubei/v1/browse): da el título, los artistas, la duración, la portada y el
@@ -21,11 +39,16 @@ public static class YouTubeMusicLibrary
     /// <summary>Resultados que se muestran de una búsqueda (los que da YouTube Music en la primera página).</summary>
     public const int MaxSearchResults = 20;
 
+    /// <summary>Canciones que se leen de un artista (una petición).</summary>
+    private const int MaxArtistTracks = 100;
+
     private const string BrowseUrl = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false";
     private const string SearchUrl = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
-    // Filtros de la búsqueda de YouTube Music: solo canciones o solo vídeos (los mismos que usa su web).
-    private const string SongsFilter = "EgWKAQIIAWoMEA4QChADEAQQCRAF";
-    private const string VideosFilter = "EgWKAQIQAWoMEA4QChADEAQQCRAF";
+    private const string SuggestionsUrl = "https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false";
+    // Filtro de la búsqueda (el mismo que usa su web): entre las dos partes van dos letras que dicen
+    // si se buscan canciones, vídeos, álbumes o artistas.
+    private const string SearchFilterStart = "EgWKAQ";
+    private const string SearchFilterEnd = "AWoMEA4QChADEAQQCRAF";
     // Versión del cliente web de YouTube Music con la que se presenta la petición. Si YouTube dejara
     // de aceptarla, basta con poner una más reciente (se ve en las peticiones de music.youtube.com).
     private const string ClientVersion = "1.20241106.01.00";
@@ -82,28 +105,142 @@ public static class YouTubeMusicLibrary
         text is not null && VideoLinkPattern.Match(text) is { Success: true } match ? match.Groups["id"].Value : null;
 
     /// <summary>
-    /// Busca en YouTube Music: solo canciones (con la portada de su álbum) o solo vídeos (videoclips,
-    /// directos, versiones…). Las canciones encontradas no se registran hasta que se añaden.
+    /// Busca en YouTube Music canciones, vídeos, álbumes o artistas. Si no hay nada con lo escrito (o lo
+    /// que hay no se le parece), busca lo más parecido: primero la corrección que propone YouTube y luego
+    /// sus sugerencias; entonces <see cref="YouTubeFound.Corrected"/> dice qué se ha buscado de verdad.
+    /// Las canciones encontradas no se registran hasta que se guardan.
     /// </summary>
     /// <exception cref="ListImportException">Sin conexión o YouTube Music no responde.</exception>
-    public static async Task<IReadOnlyList<OnlineTrack>> SearchAsync(string query, bool videos)
+    public static async Task<YouTubeFound> SearchAsync(string query, YouTubeSearchKind kind)
     {
+        var (found, suggestion) = await SearchOnceAsync(query, kind);
+        if (found.Count > 0 && (suggestion is null || found.Resembles(query)))
+            return found;
+
+        var others = new List<string>();
+        if (suggestion is not null)
+            others.Add(suggestion);
+        else
+            others.AddRange((await SuggestionsAsync(query)).Take(3));
+        foreach (string other in others.Where(other => !other.Equals(query, StringComparison.OrdinalIgnoreCase)))
+        {
+            var (similar, _) = await SearchOnceAsync(other, kind);
+            if (similar.Count > 0)
+                return similar with { Corrected = similar.Corrected ?? other };
+        }
+        return found;
+    }
+
+    /// <summary>Una búsqueda y, si YouTube la propone, la forma en que cree que se escribe («Quizás quisiste decir…»).</summary>
+    private static async Task<(YouTubeFound Found, string? Suggestion)> SearchOnceAsync(string query, YouTubeSearchKind kind)
+    {
+        string filter = kind switch
+        {
+            YouTubeSearchKind.Videos => "IQ",
+            YouTubeSearchKind.Albums => "IY",
+            YouTubeSearchKind.Artists => "Ig",
+            _ => "II",
+        };
         using var page = await PostAsync(SearchUrl,
-            new Dictionary<string, object> { ["query"] = query, ["params"] = videos ? VideosFilter : SongsFilter },
+            new Dictionary<string, object> { ["query"] = query, ["params"] = SearchFilterStart + filter + SearchFilterEnd },
             "No se ha podido buscar en YouTube. Inténtalo otra vez dentro de un rato.",
             "YouTube ha cambiado su forma de responder y no se puede leer la búsqueda.");
-        var results = new List<OnlineTrack>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var item in FindAll(page.RootElement, "musicResponsiveListItemRenderer"))
+        var items = FindAll(page.RootElement, "musicResponsiveListItemRenderer").ToList();
+        bool songs = kind is YouTubeSearchKind.Songs or YouTubeSearchKind.Videos;
+        var found = new YouTubeFound(
+            songs ? items.Select(item => ReadTrack(item, out _)).OfType<OnlineTrack>()
+                         .DistinctBy(track => track.Id).Take(MaxSearchResults).ToList() : [],
+            songs ? [] : items.Select(ReadCollection).OfType<YouTubeCollection>()
+                              .DistinctBy(item => item.Id).Take(MaxSearchResults).ToList(),
+            CorrectedQuery(page.RootElement, "showingResultsForRenderer"));   // YouTube ya la ha corregido él
+        return (found, CorrectedQuery(page.RootElement, "didYouMeanRenderer"));
+    }
+
+    private static string? CorrectedQuery(JsonElement root, string renderer) =>
+        FindAll(root, renderer).SelectMany(found => FindAll(found, "correctedQuery")).Select(TextOf)
+                               .FirstOrDefault(text => text.Length > 0);
+
+    /// <summary>Lo que propone YouTube Music mientras se escribe: entiende también lo mal escrito.</summary>
+    private static async Task<IReadOnlyList<string>> SuggestionsAsync(string query)
+    {
+        using var page = await PostAsync(SuggestionsUrl, new Dictionary<string, object> { ["input"] = query },
+            "No se ha podido buscar en YouTube. Inténtalo otra vez dentro de un rato.",
+            "YouTube ha cambiado su forma de responder y no se puede leer la búsqueda.");
+        return FindAll(page.RootElement, "searchSuggestionRenderer")
+            .SelectMany(suggestion => FindAll(suggestion, "query")).Select(StringOf).OfType<string>().Distinct().ToList();
+    }
+
+    /// <summary>
+    /// Un álbum o un artista de una búsqueda ("Álbum • Nightwish • 2004") o de la página de un artista
+    /// (tarjeta con la portada y "Single • 2024"); null si es otra cosa.
+    /// </summary>
+    private static YouTubeCollection? ReadCollection(JsonElement item)
+    {
+        string? id = item.TryGetProperty("navigationEndpoint", out var link)
+            ? FindAll(link, "browseId").Select(StringOf).FirstOrDefault(value => value is not null) : null;
+        bool isArtist = id?.StartsWith("UC", StringComparison.Ordinal) == true;
+        if (id is null || !isArtist && !id.StartsWith("MPREb_", StringComparison.Ordinal))
+            return null;
+
+        string title, detail;
+        if (item.TryGetProperty("flexColumns", out var flex) && flex.ValueKind == JsonValueKind.Array)
         {
-            if (ReadTrack(item, out _) is { } track && seen.Add(track.Id))
+            var columns = flex.EnumerateArray().Select(TextOf).ToList();
+            title = columns.ElementAtOrDefault(0) ?? "";
+            detail = columns.ElementAtOrDefault(1) ?? "";
+        }
+        else
+        {
+            title = item.TryGetProperty("title", out var name) ? TextOf(name) : "";
+            detail = item.TryGetProperty("subtitle", out var more) ? TextOf(more) : "";
+        }
+        if (title.Length == 0)
+            return null;
+        string? image = new[] { "thumbnail", "thumbnailRenderer" }
+            .Where(property => item.TryGetProperty(property, out _))
+            .SelectMany(property => FindAll(item.GetProperty(property), "url"))
+            .Select(StringOf).LastOrDefault(url => url is not null);
+        return new YouTubeCollection(id, title, detail.Replace(" • ", "  ·  "), isArtist,
+                                     image is null ? null : ThumbSizePattern.Replace(image, "=w120-h120"));
+    }
+
+    /// <summary>Un artista: sus canciones más escuchadas (hasta 100) y sus álbumes, singles y EP.</summary>
+    /// <exception cref="ListImportException">No se puede leer.</exception>
+    public static async Task<YouTubeFound> LoadArtistAsync(string id)
+    {
+        const string NotFound = "No se encuentra ese artista en YouTube Music.";
+        List<YouTubeCollection> albums;
+        List<OnlineTrack> tracks = [];
+        string? topSongs = null;
+        using (var page = await BrowseAsync("browseId", id, NotFound))
+        {
+            // Entre sus tarjetas hay también artistas parecidos y listas: solo interesan los álbumes.
+            albums = FindAll(page.RootElement, "musicTwoRowItemRenderer").Select(ReadCollection)
+                .OfType<YouTubeCollection>().Where(item => !item.IsArtist).DistinctBy(item => item.Id).ToList();
+            var shelf = FindAll(page.RootElement, "musicShelfRenderer").FirstOrDefault();
+            if (shelf.ValueKind == JsonValueKind.Object)
             {
-                results.Add(track);
-                if (results.Count == MaxSearchResults)
-                    break;
+                // En la página solo salen 5; las demás están en la lista a la que lleva su título.
+                tracks = FindAll(shelf, "musicResponsiveListItemRenderer").Select(item => ReadTrack(item, out _))
+                    .OfType<OnlineTrack>().DistinctBy(track => track.Id).ToList();
+                topSongs = FindAll(shelf, "browseId").Select(StringOf)
+                    .FirstOrDefault(value => value?.StartsWith("VL", StringComparison.Ordinal) == true);
             }
         }
-        return results;
+        if (topSongs is not null)
+        {
+            try
+            {
+                var list = await LoadAsync("playlist", topSongs[2..], MaxArtistTracks);
+                if (list.Tracks.Count > tracks.Count)
+                    tracks = [.. list.Tracks];
+            }
+            catch (ListImportException)
+            {
+                // Se quedan las 5 de su página.
+            }
+        }
+        return new YouTubeFound(tracks, albums, null);
     }
 
     /// <summary>
@@ -155,9 +292,9 @@ public static class YouTubeMusicLibrary
         return name.Trim();
     }
 
-    /// <summary>Descarga la lista o el álbum (hasta <see cref="MaxTracks"/> canciones).</summary>
+    /// <summary>Descarga la lista o el álbum (hasta <paramref name="maxTracks"/> canciones).</summary>
     /// <exception cref="ListImportException">No se puede leer (sin conexión, privada o inexistente).</exception>
-    public static async Task<OnlineList> LoadAsync(string type, string id)
+    public static async Task<OnlineList> LoadAsync(string type, string id, int maxTracks = MaxTracks)
     {
         string? name = null;
         if (type == "album")
@@ -193,7 +330,7 @@ public static class YouTubeMusicLibrary
             token = reader.Read(contents);
         }
         // Las siguientes, de 100 en 100.
-        while (token is not null && reader.Tracks.Count < MaxTracks)
+        while (token is not null && reader.Tracks.Count < maxTracks)
         {
             using var page = await BrowseAsync("continuation", token, NotFound);
             var items = FindAll(page.RootElement, "continuationItems").FirstOrDefault();
@@ -418,6 +555,10 @@ public static class YouTubeMusicLibrary
                     yield return found;
         }
     }
+
+    /// <summary>Texto entero de un elemento con "runs", sin espacios alrededor.</summary>
+    private static string TextOf(JsonElement element) =>
+        string.Concat(Runs(element).Select(run => StringOf(run, "text"))).Trim();
 
     private static string? StringOf(JsonElement element) =>
         element.ValueKind == JsonValueKind.String ? element.GetString() : null;

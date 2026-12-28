@@ -1,7 +1,9 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
@@ -9,16 +11,30 @@ namespace Launcherito;
 
 /// <summary>
 /// Buscar canciones en YouTube y quedárselas: la barra de la pantalla inicial, «＋ Desde YouTube»
-/// arriba y la última fila del buscador abren un panel con los resultados (canciones o vídeos), o
-/// leen el enlace de un vídeo. Las que se añaden se guardan en «Tus canciones» como las de YouTube
-/// Music y suenan con su vídeo.
+/// arriba y la última fila del buscador abren un panel con canciones, vídeos, álbumes y artistas, o
+/// leen el enlace de un vídeo. Un álbum o un artista se abre para ver sus canciones. Cada canción se
+/// puede escuchar sin guardarla (MainWindow.Preview.cs); las que se guardan van a «Tus canciones»
+/// como las de YouTube Music y suenan con su vídeo.
 /// </summary>
 public partial class MainWindow
 {
     private const int YouTubeThumbSize = 56;
     private static readonly Brush YouTubeThumbFill = Frozen(new SolidColorBrush(Color.FromRgb(0x22, 0x22, 0x22)));
+    private static readonly Brush YouTubeSavedFill = Frozen(new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2A)));
 
-    private bool _youTubeVideos;        // pestaña Vídeos (si no, Canciones)
+    /// <summary>Lo que se ve en el panel: una búsqueda, o las canciones de un álbum o de un artista.</summary>
+    private sealed record YouTubePage(string Title, YouTubeFound Found, string Status, bool IsArtist = false)
+    {
+        public bool ShowAlbums { get; set; }      // en un artista: sus álbumes (si no, sus canciones)
+        public double Scroll { get; set; }        // por dónde iba, para volver al mismo sitio
+    }
+
+    private YouTubeSearchKind _youTubeKind;   // la pestaña elegida
+    // La búsqueda y, encima, los álbumes y artistas que se van abriendo; «Volver» quita el último.
+    private readonly Stack<YouTubePage> _youTubePages = new();
+    // Lo ya buscado con el mismo texto en cada pestaña: al volver a una no se espera otra vez.
+    private readonly Dictionary<YouTubeSearchKind, YouTubePage> _youTubeFound = new();
+    private string _youTubeFoundText = "";
     private int _youTubeSearchVersion;  // descarta resultados de una búsqueda anterior que llegan tarde
 
     // ─────────────────────────── Abrir el panel ───────────────────────────
@@ -67,6 +83,7 @@ public partial class MainWindow
     {
         SearchPopup.IsOpen = false;
         YouTubeOverlay.Visibility = Visibility.Visible;
+        MoveYouTubeHelp(true);
         if (!string.IsNullOrWhiteSpace(query))
         {
             YouTubeQueryBox.Text = query.Trim();
@@ -74,7 +91,7 @@ public partial class MainWindow
         }
         else if (YouTubeResults.Children.Count == 0)
         {
-            YouTubeStatus.Text = "";
+            ShowYouTubeStatus("");
         }
         Dispatcher.BeginInvoke(() =>
         {
@@ -83,10 +100,32 @@ public partial class MainWindow
         }, DispatcherPriority.Input);
     }
 
+    /// <summary>La explicación avanza hacia la derecha sin parar mientras el panel está abierto.</summary>
+    private void MoveYouTubeHelp(bool move)
+    {
+        if (!move)
+        {
+            YouTubeHelpShift.BeginAnimation(TranslateTransform.XProperty, null);
+            return;
+        }
+        YouTubeHelpTexts.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double copy = YouTubeHelpTexts.DesiredSize.Width / 2;   // un texto y su hueco
+        // Al llegar a 0 la primera copia está justo donde empezó la segunda: el salto no se nota.
+        YouTubeHelpShift.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(-copy, 0, TimeSpan.FromSeconds(copy / YouTubeHelpSpeed)) { RepeatBehavior = RepeatBehavior.Forever });
+    }
+
+    private const double YouTubeHelpSpeed = 40;   // píxeles por segundo
+
     private void YouTubeOverlay_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape)
+        if (e.Key != Key.Escape)
+            return;
+        if (_youTubePages.Count > 1)
+            GoBackInYouTube();
+        else
             CloseYouTubeSearch();
+        e.Handled = true;
     }
 
     private void YouTubeClose_Click(object sender, RoutedEventArgs e) => CloseYouTubeSearch();
@@ -96,6 +135,8 @@ public partial class MainWindow
     {
         _youTubeSearchVersion++;   // si aún se estaba buscando, se descarta
         YouTubeSearchGo.IsEnabled = true;
+        ClosePreview();
+        MoveYouTubeHelp(false);
         YouTubeOverlay.Visibility = Visibility.Collapsed;
     }
 
@@ -109,21 +150,38 @@ public partial class MainWindow
 
     private void YouTubeSearchGo_Click(object sender, RoutedEventArgs e) => _ = RunYouTubeSearchAsync();
 
-    private void YouTubeSongsTab_Click(object sender, RoutedEventArgs e) => SetYouTubeTab(videos: false);
+    private void YouTubeSongsTab_Click(object sender, RoutedEventArgs e) => SetYouTubeTab(YouTubeSearchKind.Songs);
 
-    private void YouTubeVideosTab_Click(object sender, RoutedEventArgs e) => SetYouTubeTab(videos: true);
+    private void YouTubeVideosTab_Click(object sender, RoutedEventArgs e) => SetYouTubeTab(YouTubeSearchKind.Videos);
 
-    /// <summary>Cambia entre canciones y vídeos y repite la búsqueda escrita.</summary>
-    private void SetYouTubeTab(bool videos)
+    private void YouTubeAlbumsTab_Click(object sender, RoutedEventArgs e) => SetYouTubeTab(YouTubeSearchKind.Albums);
+
+    private void YouTubeArtistsTab_Click(object sender, RoutedEventArgs e) => SetYouTubeTab(YouTubeSearchKind.Artists);
+
+    /// <summary>Cambia de pestaña y repite la búsqueda escrita (o enseña la de antes, si es la misma).</summary>
+    private void SetYouTubeTab(YouTubeSearchKind kind)
     {
-        if (_youTubeVideos == videos)
+        if (_youTubeKind == kind)
             return;
-        _youTubeVideos = videos;
-        YouTubeSongsTab.Tag = videos ? null : "Active";
-        YouTubeVideosTab.Tag = videos ? "Active" : null;
-        if (YouTubeQueryBox.Text.Trim().Length > 0 &&
-            YouTubeMusicLibrary.VideoIdFromLink(YouTubeQueryBox.Text) is null)
+        _youTubeKind = kind;
+        YouTubeSongsTab.Tag = kind == YouTubeSearchKind.Songs ? "Active" : null;
+        YouTubeVideosTab.Tag = kind == YouTubeSearchKind.Videos ? "Active" : null;
+        YouTubeAlbumsTab.Tag = kind == YouTubeSearchKind.Albums ? "Active" : null;
+        YouTubeArtistsTab.Tag = kind == YouTubeSearchKind.Artists ? "Active" : null;
+
+        string text = YouTubeQueryBox.Text.Trim();
+        if (text.Length == 0 || YouTubeMusicLibrary.VideoIdFromLink(text) is not null)
+            return;
+        if (text == _youTubeFoundText && _youTubeFound.TryGetValue(kind, out var known))
+        {
+            _youTubeSearchVersion++;
+            YouTubeSearchGo.IsEnabled = true;
+            ShowYouTubeSearch(known);
+        }
+        else
+        {
             _ = RunYouTubeSearchAsync();
+        }
     }
 
     /// <summary>
@@ -136,6 +194,7 @@ public partial class MainWindow
         if (text.Length == 0)
             return;
         int version = ++_youTubeSearchVersion;
+        var kind = _youTubeKind;
 
         string? videoId = YouTubeMusicLibrary.VideoIdFromLink(text);
         if (videoId is null && OnlineSongs.ParseLink(text) is not null)
@@ -149,22 +208,30 @@ public partial class MainWindow
         }
 
         YouTubeSearchGo.IsEnabled = false;
-        YouTubeStatus.Foreground = (Brush)FindResource("Muted");
-        YouTubeStatus.Text = videoId is not null ? "Leyendo el vídeo…" : $"Buscando «{text}» en YouTube…";
-        IReadOnlyList<OnlineTrack> results;
+        ShowYouTubeStatus(videoId is not null ? "Leyendo el vídeo…" : $"Buscando «{text}» en YouTube…");
+        YouTubePage page;
         try
         {
-            results = videoId is not null
-                ? [await YouTubeMusicLibrary.LoadVideoAsync(videoId)]
-                : await YouTubeMusicLibrary.SearchAsync(text, _youTubeVideos);
+            if (videoId is not null)
+            {
+                var track = await YouTubeMusicLibrary.LoadVideoAsync(videoId);
+                page = new YouTubePage("", new YouTubeFound([track], [], null), "Vídeo del enlace:");
+            }
+            else
+            {
+                var found = await YouTubeMusicLibrary.SearchAsync(text, kind);
+                page = new YouTubePage("", found,
+                    found.Count == 0 ? $"YouTube no ha encontrado nada para «{text}»."
+                    : found.Corrected is { } corrected ? $"No hay nada para «{text}». Lo más parecido: «{corrected}»"
+                    : "");
+            }
         }
         catch (ListImportException ex)
         {
             if (version == _youTubeSearchVersion)
             {
                 YouTubeSearchGo.IsEnabled = true;
-                YouTubeStatus.Foreground = (Brush)FindResource("DangerRed");
-                YouTubeStatus.Text = ex.Message;
+                ShowYouTubeStatus(ex.Message, error: true);
             }
             return;
         }
@@ -172,41 +239,145 @@ public partial class MainWindow
             return;   // mientras tanto se ha buscado otra cosa o se ha cerrado el panel
 
         YouTubeSearchGo.IsEnabled = true;
-        YouTubeStatus.Text = results.Count == 0
-            ? $"YouTube no ha encontrado nada para «{text}»."
-            : videoId is not null ? "Vídeo del enlace:"
-            : _youTubeVideos ? "Vídeos:" : "Canciones:";
+        if (videoId is null)
+        {
+            if (text != _youTubeFoundText)
+                _youTubeFound.Clear();
+            _youTubeFoundText = text;
+            _youTubeFound[kind] = page;
+        }
+        ShowYouTubeSearch(page);
+    }
+
+    /// <summary>Enseña una búsqueda, cerrando los álbumes y artistas que estuvieran abiertos.</summary>
+    private void ShowYouTubeSearch(YouTubePage page)
+    {
+        _youTubePages.Clear();
+        page.Scroll = 0;
+        _youTubePages.Push(page);
+        ShowYouTubePage();
+    }
+
+    private void ShowYouTubeStatus(string text, bool error = false)
+    {
+        YouTubeStatus.Foreground = (Brush)FindResource(error ? "DangerRed" : "Muted");
+        YouTubeStatus.Text = text;
+        YouTubeStatus.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // ───────────────────────── Álbumes y artistas ─────────────────────────
+
+    /// <summary>Abre un álbum o un artista de los resultados: sus canciones (y los álbumes del artista).</summary>
+    private async Task OpenYouTubeCollectionAsync(YouTubeCollection item)
+    {
+        int version = ++_youTubeSearchVersion;
+        YouTubeSearchGo.IsEnabled = true;
+        ShowYouTubeStatus($"Abriendo «{item.Title}»…");
+        YouTubePage page;
+        try
+        {
+            var found = item.IsArtist
+                ? await YouTubeMusicLibrary.LoadArtistAsync(item.Id)
+                : new YouTubeFound((await YouTubeMusicLibrary.LoadAsync("album", item.Id)).Tracks, [], null);
+            page = new YouTubePage(item.Title, found, item.IsArtist ? "" : item.Detail, item.IsArtist)
+            {
+                ShowAlbums = found.Tracks.Count == 0,
+            };
+        }
+        catch (ListImportException ex)
+        {
+            if (version == _youTubeSearchVersion)
+                ShowYouTubeStatus(ex.Message, error: true);
+            return;
+        }
+        if (version != _youTubeSearchVersion)
+            return;
+        if (_youTubePages.TryPeek(out var from))
+            from.Scroll = YouTubeScroll.VerticalOffset;
+        _youTubePages.Push(page);
+        ShowYouTubePage();
+    }
+
+    private void YouTubeBack_Click(object sender, RoutedEventArgs e) => GoBackInYouTube();
+
+    private void GoBackInYouTube()
+    {
+        if (_youTubePages.Count < 2)
+            return;
+        _youTubeSearchVersion++;   // si se estaba abriendo otro, se descarta
+        YouTubeSearchGo.IsEnabled = true;
+        _youTubePages.Pop();
+        ShowYouTubePage();
+    }
+
+    private void YouTubeArtistSongsTab_Click(object sender, RoutedEventArgs e) => ShowArtistAlbums(false);
+
+    private void YouTubeArtistAlbumsTab_Click(object sender, RoutedEventArgs e) => ShowArtistAlbums(true);
+
+    private void ShowArtistAlbums(bool albums)
+    {
+        if (!_youTubePages.TryPeek(out var page) || page.ShowAlbums == albums)
+            return;
+        page.ShowAlbums = albums;
+        page.Scroll = 0;
+        ShowYouTubePage();
+    }
+
+    /// <summary>Dibuja lo último abierto: la búsqueda, un álbum o un artista.</summary>
+    private void ShowYouTubePage()
+    {
+        StopPreview();   // la fila de la canción que se probaba desaparece
+        var page = _youTubePages.Peek();
+        bool inside = _youTubePages.Count > 1;
+        YouTubeTabs.Visibility = inside ? Visibility.Collapsed : Visibility.Visible;
+        YouTubePageBar.Visibility = inside ? Visibility.Visible : Visibility.Collapsed;
+        YouTubePageTitle.Text = page.Title;
+        YouTubeArtistTabs.Visibility = page.IsArtist ? Visibility.Visible : Visibility.Collapsed;
+        YouTubeArtistSongsTab.Content = $"Canciones ({page.Found.Tracks.Count})";
+        YouTubeArtistAlbumsTab.Content = $"Álbumes ({page.Found.Collections.Count})";
+        YouTubeArtistSongsTab.Tag = page.ShowAlbums ? null : "Active";
+        YouTubeArtistAlbumsTab.Tag = page.ShowAlbums ? "Active" : null;
+        ShowYouTubeStatus(page.Status);
+
         YouTubeResults.Children.Clear();
-        foreach (var track in results)
-            YouTubeResults.Children.Add(CreateYouTubeRow(track));
-        YouTubeScroll.ScrollToTop();
+        // En una búsqueda solo hay una de las dos cosas; en un artista se elige con sus pestañas.
+        if (!page.IsArtist || !page.ShowAlbums)
+        {
+            foreach (var track in page.Found.Tracks)
+                YouTubeResults.Children.Add(CreateYouTubeRow(track));
+        }
+        if (!page.IsArtist || page.ShowAlbums)
+        {
+            foreach (var item in page.Found.Collections)
+                YouTubeResults.Children.Add(CreateYouTubeCollectionRow(item));
+        }
+        YouTubeScroll.UpdateLayout();
+        YouTubeScroll.ScrollToVerticalOffset(page.Scroll);
+        if (!YouTubeQueryBox.IsKeyboardFocused)
+            YouTubeOverlay.Focus();   // la fila pulsada ya no está: sin esto Esc dejaría de funcionar
     }
 
     // ───────────────────────────── Resultados ─────────────────────────────
 
-    /// <summary>Fila de un resultado: imagen, título, artista y duración, ▶ para escucharla ya y «Añadir».</summary>
-    private Grid CreateYouTubeRow(OnlineTrack track)
+    /// <summary>Imagen de una fila; redonda en los artistas.</summary>
+    private static Border CreateYouTubeThumb(string? url, bool round)
     {
-        var row = new Grid { Margin = new Thickness(0, 0, 0, 4) };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
         var thumb = new Border
         {
             Width = YouTubeThumbSize,
             Height = YouTubeThumbSize,
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = new CornerRadius(round ? YouTubeThumbSize / 2 : 6),
             Background = YouTubeThumbFill,
             Margin = new Thickness(4, 4, 0, 4),
         };
+        if (url is null)
+            return thumb;
         try
         {
             // WPF la descarga en segundo plano; mientras tanto se ve el fondo gris.
             var image = new BitmapImage();
             image.BeginInit();
-            image.UriSource = new Uri(YouTubeMusicLibrary.ThumbnailUrl(track));
+            image.UriSource = new Uri(url);
             image.DecodePixelHeight = YouTubeThumbSize * 2;
             image.EndInit();
             thumb.Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
@@ -215,17 +386,20 @@ public partial class MainWindow
         {
             // Sin imagen: se queda el fondo.
         }
+        return thumb;
+    }
 
+    private StackPanel CreateYouTubeTexts(string title, string detail)
+    {
         var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 12, 0) };
         texts.Children.Add(new TextBlock
         {
-            Text = track.Title,
+            Text = title,
             FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            ToolTip = track.Title,
+            ToolTip = title,
         });
-        string detail = track.Duration > TimeSpan.Zero ? $"{track.Artists}  ·  {Format(track.Duration)}" : track.Artists;
         texts.Children.Add(new TextBlock
         {
             Text = detail,
@@ -234,89 +408,115 @@ public partial class MainWindow
             TextTrimming = TextTrimming.CharacterEllipsis,
             Margin = new Thickness(0, 2, 0, 0),
         });
+        return texts;
+    }
 
-        var play = new Button
-        {
-            Style = (Style)FindResource("IconButton"),
-            Width = 40,
-            Height = 40,
-            FontSize = 15,
-            Content = "",   // reproducir
-            ToolTip = "Escuchar ahora (también se guarda en «Tus canciones»)",
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        var add = new Button
+    /// <summary>Fila de una canción: imagen, título y artista, el pequeño reproductor para probarla y «Guardar».</summary>
+    private Grid CreateYouTubeRow(OnlineTrack track)
+    {
+        var row = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var texts = CreateYouTubeTexts(track.Title, track.Artists);
+        var preview = CreatePreviewBar(track);
+        var save = new Button
         {
             Style = (Style)FindResource("ColorPillButton"),
             FontSize = 13,
             FontWeight = FontWeights.SemiBold,
-            Padding = new Thickness(16, 7, 16, 7),
-            Margin = new Thickness(6, 0, 4, 0),
+            Padding = new Thickness(12, 7, 12, 7),
+            Margin = new Thickness(10, 0, 4, 0),
+            Width = 104,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        UpdateYouTubeAddButton(add, track);
-        play.Click += (_, _) =>
+        UpdateYouTubeSaveButton(save, track);
+        save.Click += (_, _) =>
         {
-            AddFromYouTube(track, play: true);
-            UpdateYouTubeAddButton(add, track);
-        };
-        add.Click += (_, _) =>
-        {
-            AddFromYouTube(track, play: false);
-            UpdateYouTubeAddButton(add, track);
+            SaveFromYouTube(track);
+            UpdateYouTubeSaveButton(save, track);
         };
 
         Grid.SetColumn(texts, 1);
-        Grid.SetColumn(play, 2);
-        Grid.SetColumn(add, 3);
-        row.Children.Add(thumb);
+        Grid.SetColumn(preview, 2);
+        Grid.SetColumn(save, 3);
+        row.Children.Add(CreateYouTubeThumb(YouTubeMusicLibrary.ThumbnailUrl(track), round: false));
         row.Children.Add(texts);
-        row.Children.Add(play);
-        row.Children.Add(add);
+        row.Children.Add(preview);
+        row.Children.Add(save);
         return row;
     }
 
-    /// <summary>«Añadir» en rojo, o apagado si ya está en «Tus canciones» o se tiene en .mp3.</summary>
-    private void UpdateYouTubeAddButton(Button add, OnlineTrack track)
+    /// <summary>Fila de un álbum o de un artista: al pulsarla se ven sus canciones.</summary>
+    private Button CreateYouTubeCollectionRow(YouTubeCollection item)
+    {
+        var content = new Grid();
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var texts = CreateYouTubeTexts(item.Title, item.Detail);
+        var arrow = new TextBlock
+        {
+            Text = "\uE76C",   // flecha a la derecha
+            FontFamily = IconFont,
+            FontSize = 13,
+            Foreground = (Brush)FindResource("Muted"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+        Grid.SetColumn(texts, 1);
+        Grid.SetColumn(arrow, 2);
+        content.Children.Add(CreateYouTubeThumb(item.ImageUrl, round: item.IsArtist));
+        content.Children.Add(texts);
+        content.Children.Add(arrow);
+
+        var row = new Button
+        {
+            Style = (Style)FindResource("SongRowButton"),
+            Padding = new Thickness(0),
+            Margin = new Thickness(0, 0, 0, 4),
+            Content = content,
+        };
+        AutomationProperties.SetName(row, item.Title);
+        row.Click += (_, _) => _ = OpenYouTubeCollectionAsync(item);
+        return row;
+    }
+
+    /// <summary>«Guardar» en rojo, o apagado si ya está en «Tus canciones» o se tiene en .mp3.</summary>
+    private void UpdateYouTubeSaveButton(Button save, OnlineTrack track)
     {
         string? mp3 = OwnedMp3(track);
         bool saved = _library.Contains(track.Key);
-        add.Content = mp3 is not null ? "Ya la tienes en .mp3" : saved ? "✓  En tus canciones" : "Añadir";
-        add.IsEnabled = mp3 is null && !saved;
-        add.Background = add.IsEnabled ? (Brush)FindResource("YouTubeMusicRed") : new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2A));
-        add.Foreground = add.IsEnabled ? Brushes.White : (Brush)FindResource("Muted");
-        add.ToolTip = add.IsEnabled ? "Guardarla en «Tus canciones» y en el mosaico" : null;
+        save.IsEnabled = mp3 is null && !saved;
+        save.Content = new TextBlock
+        {
+            Text = mp3 is not null ? "Ya en .mp3" : saved ? "✓  Guardada" : "Guardar",
+            TextAlignment = TextAlignment.Center,
+        };
+        save.Background = save.IsEnabled ? (Brush)FindResource("YouTubeMusicRed") : YouTubeSavedFill;
+        save.Foreground = save.IsEnabled ? Brushes.White : (Brush)FindResource("Muted");
+        save.ToolTip = save.IsEnabled ? "Guardarla en «Tus canciones» y en el mosaico" : null;
+        AutomationProperties.SetName(save, save.IsEnabled ? $"Guardar {track.Title}" : $"{track.Title} ya está guardada");
     }
 
-    /// <summary>El .mp3 cargado que es esta misma canción, si lo hay (entonces suena el archivo, que está entero).</summary>
+    /// <summary>El .mp3 cargado que es esta misma canción, si lo hay (entonces no hace falta guardarla).</summary>
     private string? OwnedMp3(OnlineTrack track) =>
         _localSongs.TryGetValue(OnlineSongs.MatchKey(track.Artists, track.Title), out var path) ? path : null;
 
-    /// <summary>
-    /// Guarda la canción en «Tus canciones» y la pone en el mosaico; con <paramref name="play"/>, además
-    /// suena. Si ya se tiene en .mp3, no se repite: suena el archivo.
-    /// </summary>
-    private void AddFromYouTube(OnlineTrack track, bool play)
+    /// <summary>Guarda la canción en «Tus canciones» y la pone en el mosaico, sin ponerla a sonar.</summary>
+    private void SaveFromYouTube(OnlineTrack track)
     {
-        if (OwnedMp3(track) is { } mp3)
-        {
-            if (play)
-                SelectSong(mp3);
-            return;
-        }
-
         string key = track.Key;
-        bool isNew = !_library.Contains(key);
         OnlineSongs.Register(track);
         _library.Add([SavedSong.FromTrack(track)]);
-        if (!_tiles.ContainsKey(key))
-            AddToPlaylist([key], startWith: play ? key : null);
-        if (play && (_playlist.Current != key || !_isPlaying))
-            SelectSong(key);
+        // Con el mosaico vacío no se carga: empezaría a sonar sola. Queda en «Tus canciones».
+        if (_playlist.Count > 0 && !_tiles.ContainsKey(key))
+            AddToPlaylist([key]);
+        UpdateLibraryButtons();
 
-        ShowListStatus(isNew ? $"YouTube: +1 canción  ·  «{track.Title}»" : $"«{track.Title}» ya estaba en tus canciones",
-                       OnlineSource.YouTubeMusic);
-        YouTubeStatus.Foreground = (Brush)FindResource("Muted");
-        YouTubeStatus.Text = play ? $"Suena «{track.Title}»" : $"«{track.Title}» se ha guardado en «Tus canciones»";
+        ShowListStatus($"YouTube: +1 canción  ·  «{track.Title}»", OnlineSource.YouTubeMusic);
+        ShowYouTubeStatus($"«{track.Title}» se ha guardado en «Tus canciones»");
     }
 }

@@ -6,6 +6,17 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ## [Sin publicar]
 
+## [1.12] - 2026-12-28
+
+### Añadido
+- **Escuchar antes de guardar** en el buscador de YouTube (Windows y Android): cada canción lleva un pequeño reproductor (▶, barra para moverse y tiempo; en el móvil la barra sale debajo de la canción que se prueba) y, al lado, el botón **Guardar**. Escuchar ya no guarda nada. La música que estuviera sonando se pausa mientras tanto y sigue al cerrar el buscador.
+- **Pestañas Álbumes y Artistas**, junto a Canciones y Vídeos. Al abrir un álbum se ven sus canciones; al abrir un artista, sus más escuchadas (hasta 100) y sus álbumes, singles y EP. *Volver* (Esc en Windows, «atrás» en el móvil) regresa a la búsqueda por donde iba.
+- **Búsqueda aproximada**: si no hay nada con lo escrito, se busca lo que más se le parece y se avisa («nitewich» → «nightwish»). En el buscador de tus propias canciones, si ninguna coincide, salen las que más se parecen («riana» → Rihanna).
+
+### Cambiado
+- La explicación del buscador ocupa **una sola línea que va pasando** en bucle. En el móvil, además, el botón de buscar va dentro de la barra y el de cerrar arriba, para que se vean muchas más canciones.
+- Guardar una canción con el mosaico vacío la deja en «Tus canciones» sin ponerla a sonar.
+
 ## [1.11.1] - 2026-11-24
 
 ### Corregido
