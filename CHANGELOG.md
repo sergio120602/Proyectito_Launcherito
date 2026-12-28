@@ -6,6 +6,16 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ## [Sin publicar]
 
+## [1.15] - 2026-12-28
+
+### Añadido
+- **AutoPlay** (Windows y Android): al terminar una canción se pone sola la primera recomendada de la pestaña elegida. Con *Nuevas*, se abre el panel de esa canción y al acabar pasa a la siguiente. Viene activado, se cambia con el interruptor de la franja de recomendadas o del panel, y se recuerda.
+- **Más canciones nuevas** en el panel de una canción nueva: otras seis, parecidas a la que se está probando y distintas de las de fuera. Al pulsar una se abre ahí mismo, y si se estaba viendo el vídeo se sigue viendo el vídeo.
+
+### Cambiado
+- Fuera de una playlist, al terminar una canción ya no suena la siguiente del mosaico: decide AutoPlay y, si está desactivado, la música se para. Los botones de anterior y siguiente funcionan como siempre, y las playlists siguen con su orden.
+- Las canciones que acaban de sonar, y las nuevas que ya se han probado, dejan sitio a otras en las recomendadas.
+
 ## [1.14.1] - 2026-12-28
 
 ### Corregido

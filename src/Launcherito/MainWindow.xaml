@@ -568,6 +568,63 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!-- Barra de desplazamiento fina de las filas de canciones recomendadas -->
+        <Style x:Key="ThinScrollBar" TargetType="ScrollBar">
+            <Setter Property="Height" Value="8"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="Transparent">
+                            <Track x:Name="PART_Track">
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border Background="#3A3A3A" CornerRadius="2" Height="4"/>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Interruptor de AutoPlay: el texto y, al lado, la pastilla (morada si está activado) -->
+        <Style x:Key="SwitchToggle" TargetType="ToggleButton">
+            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <!-- El fondo transparente hace que responda al clic también entre el texto y la pastilla -->
+                        <StackPanel Orientation="Horizontal" Background="Transparent">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                            <Border x:Name="Pill" Width="34" Height="18" CornerRadius="9" Background="#3A3A3A" Margin="8,0,0,0"
+                                    VerticalAlignment="Center">
+                                <Ellipse x:Name="Knob" Width="12" Height="12" Fill="White" HorizontalAlignment="Left" Margin="3,0"/>
+                            </Border>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Pill" Property="Background" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Grid>
@@ -1023,6 +1080,8 @@
                         <Button x:Name="RecommendNewTab" Style="{StaticResource TabButton}" Content="Nuevas" FontSize="12" Padding="12,4"
                                 ToolTip="Canciones que aún no tienes" Click="RecommendNewTab_Click"/>
                     </StackPanel>
+                    <ToggleButton x:Name="AutoPlayToggle" Style="{StaticResource SwitchToggle}" Content="AutoPlay"
+                                  HorizontalAlignment="Right" VerticalAlignment="Center" Checked="AutoPlay_Changed" Unchecked="AutoPlay_Changed"/>
                     <TextBlock x:Name="RecommendStatus" Grid.Row="1" FontSize="13" Foreground="{StaticResource Muted}"
                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                     <!-- La rueda del ratón las pasa de lado -->
@@ -1030,29 +1089,7 @@
                                   HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
                                   PreviewMouseWheel="RecommendScroll_PreviewMouseWheel">
                         <ScrollViewer.Resources>
-                            <Style TargetType="ScrollBar">
-                                <Setter Property="Height" Value="8"/>
-                                <Setter Property="MinHeight" Value="0"/>
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="ScrollBar">
-                                            <Grid Background="Transparent">
-                                                <Track x:Name="PART_Track">
-                                                    <Track.Thumb>
-                                                        <Thumb>
-                                                            <Thumb.Template>
-                                                                <ControlTemplate TargetType="Thumb">
-                                                                    <Border Background="#3A3A3A" CornerRadius="2" Height="4"/>
-                                                                </ControlTemplate>
-                                                            </Thumb.Template>
-                                                        </Thumb>
-                                                    </Track.Thumb>
-                                                </Track>
-                                            </Grid>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                            </Style>
+                            <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBar}"/>
                         </ScrollViewer.Resources>
                         <StackPanel x:Name="RecommendList" Orientation="Horizontal"/>
                     </ScrollViewer>
@@ -1271,11 +1308,12 @@
              reproducción y Guardar. Suena sin guardarla; al cerrar vuelve la música que había. -->
         <Grid x:Name="NewSongOverlay" Background="#E6000000" Visibility="Collapsed" Focusable="True"
               FocusVisualStyle="{x:Null}" KeyDown="NewSongOverlay_KeyDown">
-            <Border Background="#161616" CornerRadius="18" Padding="28,16,28,20" Margin="20" MaxWidth="620" MaxHeight="760">
+            <Border Background="#161616" CornerRadius="18" Padding="28,16,28,20" Margin="20" MaxWidth="620" MaxHeight="880">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
@@ -1327,6 +1365,27 @@
                                 VerticalAlignment="Center" Click="NewSongView_Click"/>
                         <Button x:Name="NewSongPlay" Grid.Column="1" Style="{StaticResource RoundButton}" Click="NewSongPlay_Click"/>
                         <Border x:Name="NewSongSaveHost" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    </Grid>
+
+                    <!-- Otras canciones nuevas, parecidas a la que se está probando: se abren en este mismo panel -->
+                    <Grid Grid.Row="5" Margin="0,14,0,0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="70"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="Más canciones nuevas" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <ToggleButton x:Name="NewSongAutoPlayToggle" Style="{StaticResource SwitchToggle}" Content="AutoPlay"
+                                      HorizontalAlignment="Right" VerticalAlignment="Center" Checked="AutoPlay_Changed" Unchecked="AutoPlay_Changed"/>
+                        <TextBlock x:Name="NewSongMoreStatus" Grid.Row="1" FontSize="13" Foreground="{StaticResource Muted}"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        <ScrollViewer x:Name="NewSongMoreScroll" Grid.Row="1" Margin="0,4,0,0" Focusable="False"
+                                      HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                                      PreviewMouseWheel="RecommendScroll_PreviewMouseWheel">
+                            <ScrollViewer.Resources>
+                                <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinScrollBar}"/>
+                            </ScrollViewer.Resources>
+                            <StackPanel x:Name="NewSongMoreList" Orientation="Horizontal"/>
+                        </ScrollViewer>
                     </Grid>
                 </Grid>
             </Border>

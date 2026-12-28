@@ -6,7 +6,7 @@
 
 > Tu música, a tu manera. Un launcher de música bonito, rápido y totalmente personalizable.
 
-![Versión](https://img.shields.io/badge/versión-1.14.1-blueviolet)
+![Versión](https://img.shields.io/badge/versión-1.15-blueviolet)
 ![Estado](https://img.shields.io/badge/estado-en%20desarrollo-orange)
 ![Plataforma](https://img.shields.io/badge/plataforma-Windows%20%7C%20Android-blue)
 
@@ -21,7 +21,7 @@
 - **Vista mosaico**: todas tus canciones como un mosaico de portadas de distintos tamaños. La que suena se ve en grande, con la barra y los controles dentro de la propia portada. Si al desplazarte se pierde de vista, aparece abajo una **barra de reproducción** con los mismos controles para pausar o cambiar de canción sin ir a buscarla; con **Ir a la canción** se vuelve a su portada.
 - **Vista original**: arriba se ve el **vídeo de YouTube de la canción que suena** (en lugar de la carátula) y se maneja con los controles del programa: reproducir/pausar, la barra, anterior y siguiente. Si la canción no tiene vídeo o no hay conexión, se ve la carátula y suena el `.mp3`. Se cambia entre las dos vistas con el botón de arriba a la derecha.
 - Carga de varios `.mp3` a la vez (o *Abrir con → Launcherito*) y lista de reproducción sin límite.
-- Anterior / siguiente, modo aleatorio (activado por defecto) u orden alfabético, y paso automático a la siguiente canción.
+- Anterior / siguiente, modo aleatorio (activado por defecto) u orden alfabético, y paso automático a otra canción al terminar (ver *AutoPlay*).
 - **Modo edición del mosaico**: con el botón *Editar* (se queda en morado; para salir, *Dejar edición* en verde) las portadas se cogen y se llevan a otro sitio, y con el tirador de su esquina se agrandan o se encogen. Al agrandar una, las grandes que tapa se encogen; al encogerla, la siguiente crece y ocupa el hueco. El orden y los tamaños se guardan en `%LOCALAPPDATA%\Launcherito\mosaico.json`.
 - Las portadas del mosaico se cargan en segundo plano solo cuando se ven, para que una biblioteca grande no dispare la memoria.
 - **Pestañas Artistas y Géneros**: las canciones se clasifican automáticamente con la [API de Deezer](https://developers.deezer.com/api) (gratuita, sin clave). Cada artista tiene su foto y cada género su imagen; al pulsar uno se ven sus canciones. Lo consultado se guarda en `%LOCALAPPDATA%\Launcherito\catalogo.json`, así que solo se pregunta una vez por canción.
@@ -29,7 +29,8 @@
 - **Listas de YouTube Music**: con *Añadir lista de YouTube Music* en la pantalla inicial (o *＋ Lista de YouTube Music* arriba) se pega el enlace de una lista pública o no listada, o de un álbum, y sus canciones entran en el mosaico con su portada, marcadas con un círculo rojo. No hace falta cuenta ni Premium. Cada canción **suena con su propio vídeo de YouTube**, igual que las de Spotify (mismos controles, y el vídeo se ve en la vista original); si ese vídeo no se puede ver dentro de la aplicación, se prueba con otros de la misma canción. Las que ya tienes en `.mp3` suenan enteras y no se repiten. Se leen hasta 500 canciones por lista. Valen los enlaces de `music.youtube.com` y los de `youtube.com` que llevan `list=`; los mix y las listas privadas («Me gusta», «Ver más tarde») no se pueden leer sin entrar en la cuenta. Las portadas se guardan en `%LOCALAPPDATA%\Launcherito\youtube-music`.
 - **Tus canciones**: todo lo que cargas (`.mp3` y listas de Spotify y YouTube Music) se guarda solo en `%LOCALAPPDATA%\Launcherito\canciones.json`. Al abrir el programa, el botón *Tus canciones* las vuelve a cargar todas, y *Borrar canciones* deja elegir con casillas cuáles quitar (los archivos `.mp3` del PC no se tocan).
 - **Versión para Android**: la misma aplicación en el móvil, con todo lo anterior (mosaico, vista original con el vídeo, artistas y géneros, listas de Spotify y YouTube Music, tus canciones y buscador). La música sigue sonando con la pantalla apagada, con controles en la notificación, en la pantalla de bloqueo y en los auriculares. En el modo edición las portadas se mueven manteniéndolas pulsadas. Una lista se puede compartir directamente desde la app de Spotify o de YouTube Music. Con la opción **Letra pequeña / grande** (en la pantalla inicial o en el menú ⋮) la app se ve bien tenga el móvil la letra que tenga.
-- **Recomendadas** (Windows y Android): mientras suena una canción, encima de los controles salen seis canciones que van con ella. En **Tuyas**, de las que tienes guardadas (del mismo artista o género); al pulsar una, el programa va a ella en tu colección y la pone. En **Nuevas**, de YouTube Music, canciones que aún no tienes; al pulsar una se abre un panel con la portada del álbum, su barra de reproducción, *Vista original* para ver el vídeo y el botón *Guardar*. Al cerrarlo sigue la música que sonaba.
+- **Recomendadas** (Windows y Android): mientras suena una canción, encima de los controles salen seis canciones que van con ella. En **Tuyas**, de las que tienes guardadas (del mismo artista o género); al pulsar una, el programa va a ella en tu colección y la pone. En **Nuevas**, de YouTube Music, canciones que aún no tienes; al pulsar una se abre un panel con la portada del álbum, su barra de reproducción, *Vista original* para ver el vídeo y el botón *Guardar*, y debajo otras seis canciones nuevas parecidas a esa. Al cerrarlo sigue la música que sonaba.
+- **AutoPlay** (Windows y Android): al terminar una canción se pone sola la primera recomendada de la pestaña elegida (*Tuyas* o *Nuevas*). Viene activado; con el interruptor de la franja o del panel se desactiva, y entonces la música se para al acabar la canción. Se recuerda al volver a abrir. Si estás escuchando una playlist, sigue siempre con ella.
 - **Del momento** (Windows y Android; en el móvil se renuevan a las 7:00 con WorkManager): las playlists más escuchadas de Spotify (Top 50, Éxitos España, Viva Latino…), renovadas cada día a las 7:00. Se escuchan con el vídeo de YouTube de cada canción, como las demás de Spotify. Cada canción lleva la portada de su álbum, un pequeño reproductor para probarla y el botón *Guardar*. La renovación la hace una tarea programada de Windows; para crearla (o volver a crearla si mueves el `.exe`), en PowerShell:
 
   ```powershell
@@ -97,6 +98,7 @@
 | **1.12** | Buscador nuevo: escuchar antes de guardar, álbumes y artistas, y búsqueda aproximada ✅ |
 | **1.13** | «Del momento»: probar y guardar cada canción, con la portada de su álbum ✅ |
 | **1.14** | Canciones recomendadas según la que suena: Tuyas y Nuevas ✅ |
+| **1.15** | AutoPlay y más canciones nuevas dentro de su panel ✅ |
 | 2.0 | Menú de carga: una canción, varias o una carpeta entera |
 | 2.1 | Sistema de temas y personalización |
 | 2.2 | Visualizador y color dinámico |

@@ -118,6 +118,18 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         settings.edit().putBoolean(LARGE_TEXT_KEY, large).apply()
     }
 
+    /** Al terminar una canción se pone sola la primera recomendada. Se recuerda; al principio, activado. */
+    var autoPlay by mutableStateOf(settings.getBoolean(AUTO_PLAY_KEY, true))
+        private set
+
+    fun chooseAutoPlay(on: Boolean) {
+        autoPlay = on
+        settings.edit().putBoolean(AUTO_PLAY_KEY, on).apply()
+    }
+
+    /** La app está a la vista (si no, AutoPlay no abre el panel de las nuevas: fuera de la app no sonaría). */
+    var appVisible = false
+
     // ─────────────────────────────── Estado de la pantalla ───────────────────────────────
 
     /** false: menú principal. true: reproductor. */
@@ -679,13 +691,22 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Ha terminado la canción (el .mp3 o su vídeo). */
     private fun songEnded() {
-        // Con varias canciones pasa a la siguiente (al acabar la lista vuelve a empezar).
-        if (playlist.count > 1) {
-            playlist.next()?.let {
-                playSong(it)
-                return
-            }
-        }
+        // Una playlist sigue con su siguiente canción (al acabar vuelve a empezar). Fuera de ellas manda
+        // AutoPlay: suena la primera recomendada o, si está desactivado, se para aquí.
+        val inList = sessionListId != null || sessionTrendingId != null
+        if (if (inList) playNextInList() else autoPlay && playRecommended()) return
+        rewindSong()
+    }
+
+    /** La siguiente de lo que hay cargado. false si no hay más canciones. */
+    private fun playNextInList(): Boolean {
+        if (playlist.count <= 1) return false
+        playSong(playlist.next() ?: return false)
+        return true
+    }
+
+    /** Se queda parada en el principio. */
+    private fun rewindSong() {
         pause()
         if (audioFromVideo) {
             songVideo?.seek(0.0)
@@ -1043,6 +1064,11 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     /** Pone la canción elegida en el buscador; si era una guardada sin cargar, la carga antes. */
     fun pickSearchResult(key: String) {
         searchQuery = ""
+        playSaved(key)
+    }
+
+    /** Pone una de «Tus canciones», cargándola antes si no estaba en el mosaico. */
+    private fun playSaved(key: String) {
         if (key !in tileByKey) {
             library[key]?.let { saved ->
                 if (saved.isOnline) OnlineSongs.register(saved.toTrack()) else SongTags.rememberName(key, saved.title)
@@ -1904,6 +1930,8 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     private fun previewFailed(track: OnlineTrack) {
         stopPreview()
         showPreviewError("«${track.title}» no se puede escuchar aquí")
+        // Si la había puesto AutoPlay se pasa a la siguiente, pero no sin fin si no se puede con ninguna.
+        if (newSongAuto && newSong === track && ++newSongsFailed < MAX_NEW_SONGS_FAILED) playNextNewSong(track)
     }
 
     /** En el buscador o, si se está probando una del momento, en el aviso de siempre. */
@@ -1914,6 +1942,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Se pone música en el reproductor: la prueba se calla y ya no hay nada que reanudar. */
     private fun yieldPreview() {
+        advanceAfterNewSong = false
         resumeAfterPreview = false
         stopPreview()
     }
@@ -1929,10 +1958,17 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         video.onPlaying = {
-            if (previewVideo === video && previewKey != null) previewVideoReady = true
+            if (previewVideo === video && previewKey != null) {
+                previewVideoReady = true
+                newSongsFailed = 0
+            }
         }
         video.onEnded = {
-            if (previewVideo === video) previewPlaying = false   // ▶ la vuelve a poner desde el principio
+            if (previewVideo === video) {
+                val wasPlaying = previewPlaying
+                previewPlaying = false   // ▶ la vuelve a poner desde el principio
+                newSong?.let { if (wasPlaying && previewKey == it.key) playNextNewSong(it) }
+            }
         }
         video.onUnavailable = {
             if (previewVideo === video) previewTrack?.let { tryOtherPreview(video, it) }
@@ -1979,7 +2015,8 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     // ─────────────────────────────── Recomendadas ───────────────────────────────
     // Canciones recomendadas según la que suena, encima de los controles: seis de «Tus canciones» (Tuyas)
     // o seis que aún no se tienen (Nuevas, de la radio de YouTube Music). Una tuya se pone a sonar en su
-    // sitio del mosaico; una nueva abre un panel para escucharla, ver su vídeo y guardarla.
+    // sitio del mosaico; una nueva abre un panel para escucharla, ver su vídeo y guardarla. Con AutoPlay,
+    // al terminar una canción se pone sola la primera de las recomendadas.
 
     private var recommendedFor: String? = null   // la canción para la que se recomienda
 
@@ -1994,11 +2031,16 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     var newPicksError by mutableStateOf("")
         private set
     private var newPicksJob: Job? = null
+    private val recentSongs = mutableListOf<String>()     // las que han sonado, la última al final
+    private val heardNewSongs = mutableSetOf<String>()    // nuevas ya probadas (matchKey): no se vuelven a proponer
 
     /** Al empezar otra canción se recomiendan otras. */
     private fun recommendFor(key: String) {
         if (recommendedFor == key) return
         recommendedFor = key
+        recentSongs.remove(key)
+        recentSongs.add(key)
+        if (recentSongs.size > RECENT_COUNT) recentSongs.removeAt(0)
         ownPicks = pickOwn(key, emptyList())
         newPicksJob?.cancel()
         newPicksJob = null
@@ -2016,7 +2058,8 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Seis de «Tus canciones»: primero las del mismo artista y las del mismo género, con algo de azar para
-     * que no salgan siempre las mismas.
+     * que no salgan siempre las mismas. Las que acaban de sonar van al final (la última, la que más): si
+     * no, AutoPlay estaría siempre entre las mismas dos o tres.
      */
     private fun pickOwn(key: String, kept: List<SavedSong>): List<SavedSong> {
         val (title, artist) = describeRecommended(key)
@@ -2025,7 +2068,9 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         val ranked = library.all.filter { it.key != key && it !in kept }
             .map { song ->
                 val same = artistKeys(song.artist).any { it in artists }
-                val score = (if (same) 2.0 else 0.0) + (if (genre != null && knownGenre(song.key) == genre) 2.0 else 0.0) + Math.random() * 1.5
+                val recent = recentSongs.indexOf(song.key)
+                val score = (if (same) 2.0 else 0.0) + (if (genre != null && knownGenre(song.key) == genre) 2.0 else 0.0) +
+                    Math.random() * 1.5 - (if (recent >= 0) 10 + recent * 10 else 0)
                 Triple(song, same, score)
             }
             .sortedByDescending { it.third }
@@ -2075,12 +2120,60 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
                     if (artist == SongTags.UNKNOWN_ARTIST) "" else artist.substringBefore(',').trim(), title,
                     YouTubeMusicLibrary.videoId(key), isSong = track?.coverUrl != null,
                 )
-                val owned = library.all.mapTo(HashSet()) { OnlineSongs.matchKey(it.artist, it.title) }
-                owned.add(OnlineSongs.matchKey(artist, title))
-                newPicks = found.filter { it.key !in library && owned.add(OnlineSongs.matchKey(it.artists, it.title)) }.take(RECOMMEND_COUNT)
+                newPicks = pickNew(found, listOf(OnlineSongs.matchKey(artist, title)))
             } catch (ex: ListImportException) {
                 newPicksError = ex.message ?: ""
             }
+        }
+    }
+
+    private fun matchKey(track: OnlineTrack) = OnlineSongs.matchKey(track.artists, track.title)
+
+    /** Las seis primeras que ni se tienen, ni se han probado ya, ni están en [except]. */
+    private fun pickNew(found: List<OnlineTrack>, except: List<String>): List<OnlineTrack> {
+        val known = library.all.mapTo(HashSet()) { OnlineSongs.matchKey(it.artist, it.title) }
+        known += heardNewSongs
+        known += except
+        return found.filter { it.key !in library && known.add(matchKey(it)) }.take(RECOMMEND_COUNT)
+    }
+
+    // ── AutoPlay ──
+
+    /**
+     * Ha terminado una de tus canciones: suena la primera recomendada de la pestaña elegida. Si las nuevas
+     * no han llegado, o hay algo abierto que su panel taparía, una de las tuyas. false si no hay ninguna.
+     */
+    private fun playRecommended(): Boolean {
+        val busy = !appVisible || !playerVisible || isEditing || playlistEditing || youTubeOpen || confirmDelete || updateConfirm ||
+            listOf(message, listDialogSource, deleteRows, songMenuKey, nameDialog, confirmDeleteList, pickListId).any { it != null }
+        val track = if (recommendNew && !busy) nextNew(newPicks) else null
+        if (track == null) return playNextOwn()
+        rewindSong()
+        newSongsFailed = 0
+        openNewSong(track, auto = true)
+        advanceAfterNewSong = true
+        return true
+    }
+
+    private fun nextNew(picks: List<OnlineTrack>?) = picks?.firstOrNull { it.key !in library && matchKey(it) !in heardNewSongs }
+
+    private fun playNextOwn(): Boolean {
+        val available = availability()
+        val picks = ownPicks.filter { available(it.key) }
+        // Fuera de la app el navegador puede dejar parado el vídeo de las de YouTube y Spotify: si sonaba un
+        // .mp3, mejor otro .mp3.
+        val song = picks.firstOrNull { appVisible || audioFromVideo || !it.isOnline } ?: picks.firstOrNull() ?: return playNextInList()
+        playSaved(song.key)   // sin cambiar de pestaña: puede que se esté mirando otra cosa
+        return true
+    }
+
+    /** Ha terminado la nueva del panel (o no se puede escuchar): sigue la primera de las otras. */
+    private fun playNextNewSong(track: OnlineTrack) {
+        viewModelScope.launch {
+            morePicksJob?.join()
+            // Mientras llegaban se puede haber cerrado el panel, abierto otra o vuelto a poner esta.
+            if (!autoPlay || !appVisible || newSong !== track || previewPlaying) return@launch
+            nextNew(morePicks)?.let { openNewSong(it, auto = true) }
         }
     }
 
@@ -2099,14 +2192,45 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     var newSongError by mutableStateOf("")
         private set
     private var newSongClipSought = false   // ya se ha buscado su videoclip
+    /** Las otras nuevas del panel; null: aún no han llegado. */
+    var morePicks by mutableStateOf<List<OnlineTrack>?>(null)
+        private set
+    var morePicksError by mutableStateOf("")
+        private set
+    private var morePicksJob: Job? = null
+    private var newSongAuto = false           // la ha puesto AutoPlay, no el usuario
+    private var newSongsFailed = 0
+    private var advanceAfterNewSong = false   // la de tu colección ya había terminado: al cerrar suena otra, no la misma
 
-    fun openNewSong(track: OnlineTrack) {
+    fun openNewSong(track: OnlineTrack, auto: Boolean = false) {
         stopPreview()   // si se estaba probando una del momento; la música sigue en pausa
+        // Al pasar a otra dentro del panel se sigue viendo lo mismo: la portada o el vídeo.
+        newSongOriginal = newSongOriginal && newSong != null
         newSong = track
-        newSongOriginal = false
+        newSongAuto = auto
         newSongClipSought = false
         newSongError = ""
+        heardNewSongs.add(matchKey(track))
         startPreview(track)
+        if (newSongOriginal) loadNewSongClip(track)
+        loadMorePicks(track)
+    }
+
+    /** Otras nuevas para el panel: de la radio de la que se está probando, y distintas de las de fuera. */
+    private fun loadMorePicks(track: OnlineTrack) {
+        morePicksJob?.cancel()
+        morePicks = null
+        morePicksError = ""
+        morePicksJob = viewModelScope.launch {
+            try {
+                val found = YouTubeMusicLibrary.recommend(
+                    track.mainArtist, track.title, YouTubeMusicLibrary.videoId(track.key), isSong = track.coverUrl != null,
+                )
+                morePicks = pickNew(found, newPicks.orEmpty().map(::matchKey))
+            } catch (ex: ListImportException) {
+                morePicksError = ex.message ?: ""
+            }
+        }
     }
 
     fun toggleNewSong() {
@@ -2136,10 +2260,18 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Cierra el panel, y la música que sonaba sigue por donde iba. */
+    /**
+     * Cierra el panel, y la música que sonaba sigue por donde iba. Si lo abrió AutoPlay porque ya había
+     * terminado, suena la siguiente de las tuyas.
+     */
     fun closeNewSong() {
         newSong = null
+        morePicksJob?.cancel()
+        morePicks = null
+        val advance = advanceAfterNewSong && autoPlay
+        advanceAfterNewSong = false
         closePreview()
+        if (advance && !isPlaying) playNextOwn()
     }
 
     // ─────────────────────────────── Del momento ───────────────────────────────
@@ -2367,7 +2499,10 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         private const val RECOMMEND_COUNT = 6
         private const val RECOMMEND_SAME_ARTIST = 3   // como mucho del mismo artista, si hay de otros
         private const val MAX_SIMILAR_RESULTS = 8   // las parecidas, cuando nada coincide
+        private const val RECENT_COUNT = 30           // las últimas que han sonado, que se recomiendan al final
+        private const val MAX_NEW_SONGS_FAILED = 3    // seguidas que AutoPlay se salta porque no se pueden escuchar
         private const val LARGE_TEXT_KEY = "letraGrande"
+        private const val AUTO_PLAY_KEY = "autoPlay"
 
         fun songs(count: Int) = if (count == 1) "1 canción" else "$count canciones"
 

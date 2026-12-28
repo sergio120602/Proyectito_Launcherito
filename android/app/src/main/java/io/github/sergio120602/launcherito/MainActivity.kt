@@ -69,6 +69,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        vm.appVisible = true
         // Conectarse al servicio lo arranca; Media3 lo deja en primer plano mientras suena música.
         controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
     }
@@ -76,6 +77,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         controller?.let(MediaController::releaseFuture)
         controller = null
+        vm.appVisible = false
         if (!isChangingConfigurations) vm.pausePreview()   // al girar la pantalla sigue sonando
         vm.saveAll()
         super.onStop()

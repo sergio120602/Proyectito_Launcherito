@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -11,12 +12,15 @@ namespace Launcherito;
 /// <summary>
 /// Canciones recomendadas según la que suena, encima de los controles: seis de «Tus canciones» (Tuyas)
 /// o seis que aún no se tienen (Nuevas, de la radio de YouTube Music). Una tuya se pone a sonar en su
-/// sitio del mosaico; una nueva abre un panel para escucharla, ver su vídeo y guardarla.
+/// sitio del mosaico; una nueva abre un panel para escucharla, ver su vídeo y guardarla. Con AutoPlay,
+/// al terminar una canción se pone sola la primera de las recomendadas.
 /// </summary>
 public partial class MainWindow
 {
     private const int RecommendCount = 6;
     private const int RecommendSameArtist = 3;   // como mucho del mismo artista, si hay de otros
+    private const int RecentCount = 30;          // las últimas que han sonado, que se recomiendan al final
+    private const int MaxNewSongsFailed = 3;     // seguidas que AutoPlay se salta porque no se pueden escuchar
     private static readonly TimeSpan RecommendDelay = TimeSpan.FromMilliseconds(500);
 
     private string? _recommendFor;       // la canción para la que se recomienda
@@ -31,6 +35,15 @@ public partial class MainWindow
     private PreviewBar? _newSongBar;     // la canción nueva abierta en su panel
     private bool _newSongOriginal;       // el panel enseña el vídeo en lugar de la portada
     private bool _newSongClipSought;     // ya se ha buscado su videoclip
+    private IReadOnlyList<OnlineTrack>? _morePicks;   // las otras nuevas del panel; null: aún no han llegado
+    private Task _morePicksTask = Task.CompletedTask;
+    private bool _newSongAuto;           // la ha puesto AutoPlay, no el usuario
+    private int _newSongsFailed;
+    private bool _advanceAfterNewSong;   // la de tu colección ya había terminado: al cerrar suena otra, no la misma
+
+    private readonly AppSettings _settings = AppSettings.Load();
+    private readonly List<string> _recentSongs = [];       // las que han sonado, la última al final
+    private readonly HashSet<string> _heardNewSongs = [];  // nuevas ya probadas (MatchKey): no se vuelven a proponer
 
     // ───────────────────────────── Elegirlas ─────────────────────────────
 
@@ -40,6 +53,10 @@ public partial class MainWindow
         if (_recommendFor == key)
             return;
         _recommendFor = key;
+        _recentSongs.Remove(key);
+        _recentSongs.Add(key);
+        if (_recentSongs.Count > RecentCount)
+            _recentSongs.RemoveAt(0);
         _recommendVersion++;
         _ownPicks = PickOwn(key, []);
         _newPicks = null;
@@ -66,7 +83,8 @@ public partial class MainWindow
 
     /// <summary>
     /// Seis de «Tus canciones»: primero las del mismo artista y las del mismo género, con algo de azar
-    /// para que no salgan siempre las mismas.
+    /// para que no salgan siempre las mismas. Las que acaban de sonar van al final (la última, la que más):
+    /// si no, AutoPlay estaría siempre entre las mismas dos o tres.
     /// </summary>
     private List<SavedSong> PickOwn(string key, List<SavedSong> kept)
     {
@@ -79,7 +97,8 @@ public partial class MainWindow
             {
                 bool same = ArtistKeys(song.Artist).Overlaps(artists);
                 double score = (same ? 2 : 0) + (genre is not null && KnownGenre(song.Key) == genre ? 2 : 0)
-                               + Random.Shared.NextDouble() * 1.5;
+                               + Random.Shared.NextDouble() * 1.5
+                               - (_recentSongs.IndexOf(song.Key) is >= 0 and var recent ? 10 + recent * 10 : 0);
                 return (Song: song, Same: same, Score: score);
             })
             .OrderByDescending(pick => pick.Score)
@@ -140,11 +159,7 @@ public partial class MainWindow
             // Solo el primer artista: con los invitados YouTube no siempre encuentra la canción.
             string mainArtist = artist == SongInfo.UnknownArtist ? "" : artist.Split(',')[0].Trim();
             var found = await YouTubeMusicLibrary.RecommendAsync(mainArtist, title, YouTubeMusicLibrary.VideoId(key), isSong);
-            var owned = _library.Songs.Select(song => OnlineSongs.MatchKey(song.Artist, song.Title)).ToHashSet();
-            owned.Add(OnlineSongs.MatchKey(artist, title));
-            picks = found.Where(song => !_library.Contains(song.Key) &&
-                                        owned.Add(OnlineSongs.MatchKey(song.Artists, song.Title)))
-                         .Take(RecommendCount).ToList();
+            picks = PickNew(found, [OnlineSongs.MatchKey(artist, title)]);
         }
         catch (ListImportException ex)
         {
@@ -157,6 +172,80 @@ public partial class MainWindow
         _newPicksError = error;
         if (_recommendNew)
             ShowRecommendations();
+    }
+
+    /// <summary>Las seis primeras que ni se tienen, ni se han probado ya, ni están en <paramref name="except"/>.</summary>
+    private List<OnlineTrack> PickNew(IReadOnlyList<OnlineTrack> found, IEnumerable<string> except)
+    {
+        var known = _library.Songs.Select(song => OnlineSongs.MatchKey(song.Artist, song.Title)).ToHashSet();
+        known.UnionWith(_heardNewSongs);
+        known.UnionWith(except);
+        return found.Where(song => !_library.Contains(song.Key) && known.Add(MatchKey(song))).Take(RecommendCount).ToList();
+    }
+
+    private static string MatchKey(OnlineTrack track) => OnlineSongs.MatchKey(track.Artists, track.Title);
+
+    // ───────────────────────────── AutoPlay ─────────────────────────────
+
+    /// <summary>El interruptor está en las recomendadas y en el panel de una canción nueva: es el mismo ajuste.</summary>
+    private void AutoPlay_Changed(object sender, RoutedEventArgs e)
+    {
+        bool on = ((ToggleButton)sender).IsChecked == true;
+        if (on == _settings.AutoPlay)
+            return;   // lo ha puesto ShowAutoPlay, no el usuario
+        _settings.AutoPlay = on;
+        _settings.Save();
+        ShowAutoPlay();
+    }
+
+    private void ShowAutoPlay()
+    {
+        foreach (var toggle in new[] { AutoPlayToggle, NewSongAutoPlayToggle })
+        {
+            toggle.IsChecked = _settings.AutoPlay;
+            toggle.ToolTip = _settings.AutoPlay
+                ? "Activado: al terminar una canción suena sola la primera recomendada"
+                : "Desactivado: al terminar la canción se para";
+        }
+    }
+
+    /// <summary>
+    /// Ha terminado una de tus canciones: suena la primera recomendada de la pestaña elegida. Si las nuevas
+    /// no han llegado, o hay algo abierto que su panel taparía, una de las tuyas. false si no hay ninguna.
+    /// </summary>
+    private bool PlayRecommended()
+    {
+        bool busy = _isEditing || _listEditor?.IsEditing == true || !PlayerPanel.IsVisible ||
+                    new UIElement[] { ListOverlay, DeleteOverlay, PickOverlay, YouTubeOverlay, NameOverlay }.Any(panel => panel.IsVisible);
+        if (_recommendNew && !busy && NextNew(_newPicks) is { } track)
+        {
+            RewindSong();
+            _newSongsFailed = 0;
+            OpenNewSong(track, auto: true);
+            _advanceAfterNewSong = true;
+            return true;
+        }
+        return PlayNextOwn();
+    }
+
+    private OnlineTrack? NextNew(IReadOnlyList<OnlineTrack>? picks) =>
+        picks?.FirstOrDefault(track => !_library.Contains(track.Key) && !_heardNewSongs.Contains(MatchKey(track)));
+
+    private bool PlayNextOwn()
+    {
+        if (_ownPicks.FirstOrDefault(song => song.IsOnline || File.Exists(song.Key)) is not { } song)
+            return PlayNextInList();
+        PlaySaved(song.Key);   // sin cambiar de pestaña: puede que se esté mirando otra cosa
+        return true;
+    }
+
+    /// <summary>Ha terminado la nueva del panel (o no se puede escuchar): sigue la primera de las otras.</summary>
+    private async Task PlayNextNewSongAsync(PreviewBar bar)
+    {
+        await _morePicksTask;
+        // Mientras llegaban se puede haber cerrado el panel, abierto otra o vuelto a poner esta.
+        if (_settings.AutoPlay && _newSongBar == bar && !_previewPlaying && NextNew(_morePicks) is { } next)
+            OpenNewSong(next, auto: true);
     }
 
     // ───────────────────────────── Enseñarlas ─────────────────────────────
@@ -183,14 +272,7 @@ public partial class MainWindow
         if (_recommendNew)
         {
             foreach (var track in _newPicks ?? [])
-            {
-                var card = CreateRecommendCard(track.Title, track.Artists, out var cover);
-                if (LoadImage(YouTubeMusicLibrary.ThumbnailUrl(track), cover.Height) is { } image)
-                    SetTrendingCover(cover, image);
-                card.ToolTip = $"Escuchar «{track.Title}» sin guardarla";
-                card.Click += (_, _) => OpenNewSong(track);
-                RecommendList.Children.Add(card);
-            }
+                RecommendList.Children.Add(CreateNewCard(track));
         }
         else
         {
@@ -209,6 +291,16 @@ public partial class MainWindow
             : _newPicksLoading ? "Buscando canciones nuevas…"
             : _newPicksError.Length > 0 ? _newPicksError
             : "No hay canciones nuevas parecidas a esta.";
+    }
+
+    private Button CreateNewCard(OnlineTrack track)
+    {
+        var card = CreateRecommendCard(track.Title, track.Artists, out var cover);
+        if (LoadImage(YouTubeMusicLibrary.ThumbnailUrl(track), cover.Height) is { } image)
+            SetTrendingCover(cover, image);
+        card.ToolTip = $"Escuchar «{track.Title}» sin guardarla";
+        card.Click += (_, _) => OpenNewSong(track);
+        return card;
     }
 
     private Button CreateRecommendCard(string title, string artist, out Border cover)
@@ -272,7 +364,8 @@ public partial class MainWindow
 
     private void RecommendScroll_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        RecommendScroll.ScrollToHorizontalOffset(RecommendScroll.HorizontalOffset - e.Delta);
+        var scroll = (ScrollViewer)sender;
+        scroll.ScrollToHorizontalOffset(scroll.HorizontalOffset - e.Delta);
         e.Handled = true;
     }
 
@@ -298,13 +391,17 @@ public partial class MainWindow
 
     // ─────────────────────── Panel de una canción nueva ───────────────────────
 
-    private void OpenNewSong(OnlineTrack track)
+    private void OpenNewSong(OnlineTrack track, bool auto = false)
     {
         StopPreview();   // si se estaba probando una del momento; la música sigue en pausa
         var bar = new PreviewBar(track, NewSongPlay, NewSongSeek, NewSongTime, NewSongTotal);
+        // Al pasar a otra dentro del panel se sigue viendo lo mismo: la portada o el vídeo.
+        bool open = _newSongBar is not null;
         _newSongBar = bar;
-        _newSongOriginal = false;
+        _newSongAuto = auto;
+        _newSongOriginal &= open;
         _newSongClipSought = false;
+        _heardNewSongs.Add(MatchKey(track));
         ResetPreviewBar(bar);
         NewSongTitle.Text = track.Title;
         NewSongArtist.Text = track.Artists;
@@ -315,6 +412,42 @@ public partial class MainWindow
         NewSongOverlay.Visibility = Visibility.Visible;
         NewSongOverlay.Focus();   // para que Esc lo cierre
         _ = StartPreviewAsync(bar);
+        if (_newSongOriginal)
+            _ = LoadNewSongClipAsync(bar);
+        _morePicksTask = LoadMorePicksAsync(bar);
+    }
+
+    /// <summary>Otras nuevas para el panel: de la radio de la que se está probando, y distintas de las de fuera.</summary>
+    private async Task LoadMorePicksAsync(PreviewBar bar)
+    {
+        var track = bar.Track;
+        _morePicks = null;
+        ShowMorePicks("Buscando más canciones…");
+        string status = "No hay más canciones nuevas parecidas a esta.";
+        IReadOnlyList<OnlineTrack> picks = [];
+        try
+        {
+            var found = await YouTubeMusicLibrary.RecommendAsync(track.MainArtist, track.Title,
+                YouTubeMusicLibrary.VideoId(track.Key), track.CoverUrl is not null);
+            picks = PickNew(found, (_newPicks ?? []).Select(MatchKey));
+        }
+        catch (ListImportException ex)
+        {
+            status = ex.Message;
+        }
+        if (_newSongBar != bar)
+            return;   // mientras tanto se ha cerrado o se ha abierto otra
+        _morePicks = picks;
+        ShowMorePicks(status);
+    }
+
+    private void ShowMorePicks(string emptyStatus)
+    {
+        NewSongMoreList.Children.Clear();
+        foreach (var track in _morePicks ?? [])
+            NewSongMoreList.Children.Add(CreateNewCard(track));
+        NewSongMoreStatus.Text = NewSongMoreList.Children.Count > 0 ? "" : emptyStatus;
+        NewSongMoreScroll.ScrollToHorizontalOffset(0);
     }
 
     private async Task LoadNewSongCoverAsync(PreviewBar bar)
@@ -406,13 +539,22 @@ public partial class MainWindow
 
     private void NewSongClose_Click(object sender, RoutedEventArgs e) => CloseNewSong();
 
-    /// <summary>Cierra el panel, y la música que sonaba sigue por donde iba.</summary>
+    /// <summary>
+    /// Cierra el panel, y la música que sonaba sigue por donde iba. Si lo abrió AutoPlay porque ya había
+    /// terminado, suena la siguiente de las tuyas.
+    /// </summary>
     private void CloseNewSong()
     {
         NewSongOverlay.Visibility = Visibility.Collapsed;
         NewSongCover.Background = null;
         NewSongVideoHost.Opacity = 0;
         _newSongBar = null;
+        _morePicks = null;
+        NewSongMoreList.Children.Clear();
+        bool advance = _advanceAfterNewSong && _settings.AutoPlay;
+        _advanceAfterNewSong = false;
         ClosePreview();
+        if (advance && !_isPlaying)
+            PlayNextOwn();
     }
 }

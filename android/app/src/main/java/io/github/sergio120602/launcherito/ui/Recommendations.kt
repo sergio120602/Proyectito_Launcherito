@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -44,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,21 +68,23 @@ fun RecommendationStrip(vm: LauncheritoViewModel, modifier: Modifier = Modifier)
     if (vm.currentKey == null || LocalConfiguration.current.screenHeightDp < 480) return
     Column(modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Recomendadas", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                modifier = Modifier.padding(start = 6.dp, end = 8.dp),
-            )
-            TabChip("Tuyas", !vm.recommendNew) { vm.showRecommendTab(false) }
-            TabChip("Nuevas", vm.recommendNew) { vm.showRecommendTab(true) }
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                // Si no cabe todo (móvil estrecho o letra grande), se recorta este texto y no los botones.
+                Text(
+                    "Recomendadas", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).padding(start = 6.dp, end = 8.dp),
+                )
+                TabChip("Tuyas", !vm.recommendNew) { vm.showRecommendTab(false) }
+                TabChip("Nuevas", vm.recommendNew) { vm.showRecommendTab(true) }
+            }
+            AutoPlaySwitch(vm)
         }
         val new = vm.newPicks
         // Otra canción u otra pestaña: se empieza otra vez por la primera.
         key(vm.recommendNew, vm.currentKey) {
             Row(Modifier.height(56.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                 if (vm.recommendNew) {
-                    new.orEmpty().forEach { track ->
-                        RecommendCard(track.title, track.artists, YouTubeMusicLibrary.thumbnailUrl(track)) { vm.openNewSong(track) }
-                    }
+                    new.orEmpty().forEach { NewSongCard(vm, it) }
                 } else {
                     vm.ownPicks.forEach { song ->
                         RecommendCard(song.title.ifEmpty { SongTags.fallbackTitle(song.key) }, song.artist, SongCover(song.key)) {
@@ -102,6 +107,58 @@ fun RecommendationStrip(vm: LauncheritoViewModel, modifier: Modifier = Modifier)
         }
     }
 }
+
+/** AutoPlay: al terminar una canción se pone sola la primera recomendada. Está aquí y en el panel de una nueva. */
+@Composable
+private fun AutoPlaySwitch(vm: LauncheritoViewModel) {
+    val on = vm.autoPlay
+    Row(
+        Modifier.clip(RoundedCornerShape(16.dp)).toggleable(on, role = Role.Switch, onValueChange = vm::chooseAutoPlay)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("AutoPlay", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (on) Color.White else Muted, maxLines = 1, softWrap = false)
+        Spacer(Modifier.width(6.dp))
+        Box(
+            Modifier.size(32.dp, 18.dp).clip(CircleShape).background(if (on) Accent else Color(0xFF3A3A3A)).padding(3.dp),
+            contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
+        ) { Box(Modifier.size(12.dp).background(Color.White, CircleShape)) }
+    }
+}
+
+/** Otras canciones nuevas dentro del panel, parecidas a la que se está probando: se abren en él mismo. */
+@Composable
+private fun MoreNewSongs(vm: LauncheritoViewModel, track: OnlineTrack) {
+    val picks = vm.morePicks
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Más canciones nuevas", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(start = 6.dp, end = 8.dp),
+            )
+            AutoPlaySwitch(vm)
+        }
+        key(track.key) {
+            Row(Modifier.height(56.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                picks.orEmpty().forEach { NewSongCard(vm, it) }
+                if (picks.isNullOrEmpty()) {
+                    Text(
+                        when {
+                            vm.morePicksError.isNotEmpty() -> vm.morePicksError
+                            picks == null -> "Buscando más canciones…"
+                            else -> "No hay más canciones nuevas parecidas a esta."
+                        },
+                        color = Muted, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(horizontal = 6.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewSongCard(vm: LauncheritoViewModel, track: OnlineTrack) =
+    RecommendCard(track.title, track.artists, YouTubeMusicLibrary.thumbnailUrl(track)) { vm.openNewSong(track) }
 
 @Composable
 private fun RecommendCard(title: String, artist: String, cover: Any?, onClick: () -> Unit) {
@@ -131,7 +188,7 @@ fun NewSongPanel(vm: LauncheritoViewModel, track: OnlineTrack) {
         Modifier.fillMaxSize().background(Color(0xFF121212)).pointerInput(Unit) { detectTapGestures { } }
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        val coverSize = (maxHeight - 290.dp).coerceIn(200.dp, 480.dp)
+        val coverSize = (maxHeight - 400.dp).coerceIn(180.dp, 480.dp)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -172,6 +229,8 @@ fun NewSongPanel(vm: LauncheritoViewModel, track: OnlineTrack) {
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { SaveButton(vm, track) }
             }
+            Spacer(Modifier.size(12.dp))
+            MoreNewSongs(vm, track)
         }
     }
 }

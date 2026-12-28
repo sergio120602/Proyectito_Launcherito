@@ -105,6 +105,7 @@ public partial class MainWindow : Window
         UpdateLibraryButtons();
         UpdateFavoriteButton();
         InitTrending();   // playlists del momento: se leen del disco y se renuevan si toca
+        ShowAutoPlay();   // si se dejó desactivado, sigue así (MainWindow.Recommendations.cs)
         InitUpdates();    // versión abierta y, sin molestar, si hay una más nueva (MainWindow.Update.cs)
 
         // Permite abrir canciones pasadas como argumento (p. ej. "Abrir con → Launcherito").
@@ -1108,6 +1109,12 @@ public partial class MainWindow : Window
     {
         SearchBox.Text = "";   // cierra la lista
         Keyboard.ClearFocus();
+        PlaySaved(key);
+    }
+
+    /// <summary>Pone una de «Tus canciones», cargándola antes si no estaba en el mosaico.</summary>
+    private void PlaySaved(string key)
+    {
         if (!_tiles.ContainsKey(key))
         {
             if (OnlineSongs.IsOnline(key) && _library.Songs.FirstOrDefault(song => song.Key == key) is { } saved)
@@ -1800,13 +1807,25 @@ public partial class MainWindow : Window
     /// <summary>Ha terminado la canción (el .mp3 o su vídeo).</summary>
     private void SongEnded()
     {
-        // Con varias canciones pasa a la siguiente (al acabar la lista vuelve a empezar).
-        if (_playlist.Count > 1 && _playlist.Next() is { } next)
-        {
-            PlaySong(next);
+        // Una playlist sigue con su siguiente canción (al acabar vuelve a empezar). Fuera de ellas manda
+        // AutoPlay: suena la primera recomendada o, si está desactivado, se para aquí.
+        if (_sessionListId is not null || _sessionTrendingId is not null ? PlayNextInList() : _settings.AutoPlay && PlayRecommended())
             return;
-        }
+        RewindSong();
+    }
 
+    /// <summary>La siguiente de lo que hay cargado. false si no hay más canciones.</summary>
+    private bool PlayNextInList()
+    {
+        if (_playlist.Count <= 1 || _playlist.Next() is not { } next)
+            return false;
+        PlaySong(next);
+        return true;
+    }
+
+    /// <summary>Se queda parada en el principio.</summary>
+    private void RewindSong()
+    {
         Pause();
         if (_audioFromVideo)
         {

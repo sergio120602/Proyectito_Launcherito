@@ -231,14 +231,18 @@ public partial class MainWindow
             if (_previewVideo != video || _preview is null)
                 return;
             _previewVideoReady = true;
+            _newSongsFailed = 0;
             ShowNewSongPicture();
         };
         video.Ended += (_, _) =>
         {
             if (_previewVideo != video || _preview is not { } bar)
                 return;
+            bool wasPlaying = _previewPlaying;
             _previewPlaying = false;   // ▶ la vuelve a poner desde el principio
             SetPreviewIcon(bar, playing: false);
+            if (wasPlaying && _newSongBar == bar)
+                _ = PlayNextNewSongAsync(bar);
         };
         video.Unavailable += async (_, _) =>
         {
@@ -272,6 +276,9 @@ public partial class MainWindow
     {
         StopPreview();
         ShowPreviewError($"«{track.Title}» no se puede escuchar aquí");
+        // Si la había puesto AutoPlay se pasa a la siguiente, pero no sin fin si no se puede con ninguna.
+        if (_newSongAuto && _newSongBar is { } bar && ++_newSongsFailed < MaxNewSongsFailed)
+            _ = PlayNextNewSongAsync(bar);
     }
 
     /// <summary>En el buscador o, si se está probando una del momento, en el aviso de arriba.</summary>
@@ -288,6 +295,7 @@ public partial class MainWindow
     /// <summary>Se pone música en el reproductor: la prueba se calla y ya no hay nada que reanudar.</summary>
     private void YieldPreview()
     {
+        _advanceAfterNewSong = false;
         _resumeAfterPreview = false;
         StopPreview();
     }
