@@ -590,6 +590,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         currentKey = key
         showMetadata(key)
         updatePosition()
+        recommendFor(key)
         position = 0f
         duration = 0f
         playerVisible = true
@@ -1212,6 +1213,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         tiles.clear()
         tiles.addAll(ordered)
         updateLibraryButtons()
+        keepRecommendations()
     }
 
     /** Se ha movido o cambiado de tamaño una portada: se guarda cómo ha quedado el mosaico. */
@@ -1823,6 +1825,9 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     /** Se reutiliza de una fila a otra; se libera al cerrar el buscador. */
     var previewVideo by mutableStateOf<YouTubeVideo?>(null)
         private set
+    /** Ya se ve la imagen del vídeo (hasta entonces se tapa con la portada). */
+    var previewVideoReady by mutableStateOf(false)
+        private set
     private var previewAlternatives = false   // ya se han buscado otros vídeos de la canción
     private var previewSeeking = false
     private var resumeAfterPreview = false    // sonaba música antes de probar
@@ -1867,6 +1872,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         previewSeeking = false
         previewTime = 0f
         previewDuration = 0f
+        previewVideoReady = false
         previewVideo?.hold()   // la anterior no vuelve a sonar mientras se busca y se carga esta
         previewVideo?.play()
         previewTrack = track
@@ -1902,7 +1908,8 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
 
     /** En el buscador o, si se está probando una del momento, en el aviso de siempre. */
     private fun showPreviewError(text: String) {
-        if (youTubeOpen) showYouTubeStatus(text, error = true) else showStatus(text, OnlineSource.YouTubeMusic)
+        if (newSong != null) newSongError = text
+        else if (youTubeOpen) showYouTubeStatus(text, error = true) else showStatus(text, OnlineSource.YouTubeMusic)
     }
 
     /** Se pone música en el reproductor: la prueba se calla y ya no hay nada que reanudar. */
@@ -1920,6 +1927,9 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
                 previewDuration = total.toFloat()
                 if (!previewSeeking) previewTime = time.toFloat()
             }
+        }
+        video.onPlaying = {
+            if (previewVideo === video && previewKey != null) previewVideoReady = true
         }
         video.onEnded = {
             if (previewVideo === video) previewPlaying = false   // ▶ la vuelve a poner desde el principio
@@ -1951,6 +1961,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         previewKey = null
         previewTrack = null
         previewPlaying = false
+        previewVideoReady = false
         previewVideo?.hold()
     }
 
@@ -1963,6 +1974,172 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         previewVideo = null
         video?.dispose()
         if (resume && !isPlaying) play()
+    }
+
+    // ─────────────────────────────── Recomendadas ───────────────────────────────
+    // Canciones recomendadas según la que suena, encima de los controles: seis de «Tus canciones» (Tuyas)
+    // o seis que aún no se tienen (Nuevas, de la radio de YouTube Music). Una tuya se pone a sonar en su
+    // sitio del mosaico; una nueva abre un panel para escucharla, ver su vídeo y guardarla.
+
+    private var recommendedFor: String? = null   // la canción para la que se recomienda
+
+    /** Pestaña elegida: Nuevas (si no, Tuyas). */
+    var recommendNew by mutableStateOf(false)
+        private set
+    var ownPicks by mutableStateOf<List<SavedSong>>(emptyList())
+        private set
+    /** null: aún no se han pedido o no han llegado. */
+    var newPicks by mutableStateOf<List<OnlineTrack>?>(null)
+        private set
+    var newPicksError by mutableStateOf("")
+        private set
+    private var newPicksJob: Job? = null
+
+    /** Al empezar otra canción se recomiendan otras. */
+    private fun recommendFor(key: String) {
+        if (recommendedFor == key) return
+        recommendedFor = key
+        ownPicks = pickOwn(key, emptyList())
+        newPicksJob?.cancel()
+        newPicksJob = null
+        newPicks = null
+        newPicksError = ""
+        if (recommendNew) loadNewPicks()
+    }
+
+    /** Han cambiado las canciones: se quitan las borradas y se completan las seis, sin tocar el resto. */
+    private fun keepRecommendations() {
+        val key = recommendedFor ?: return
+        val kept = ownPicks.filter { it.key in library }
+        if (kept.size != ownPicks.size || kept.size != RECOMMEND_COUNT) ownPicks = pickOwn(key, kept)
+    }
+
+    /**
+     * Seis de «Tus canciones»: primero las del mismo artista y las del mismo género, con algo de azar para
+     * que no salgan siempre las mismas.
+     */
+    private fun pickOwn(key: String, kept: List<SavedSong>): List<SavedSong> {
+        val (title, artist) = describeRecommended(key)
+        val artists = artistKeys(artist)
+        val genre = knownGenre(key)
+        val ranked = library.all.filter { it.key != key && it !in kept }
+            .map { song ->
+                val same = artistKeys(song.artist).any { it in artists }
+                val score = (if (same) 2.0 else 0.0) + (if (genre != null && knownGenre(song.key) == genre) 2.0 else 0.0) + Math.random() * 1.5
+                Triple(song, same, score)
+            }
+            .sortedByDescending { it.third }
+        var sameArtist = 0
+        val (first, rest) = ranked.partition { !it.second || ++sameArtist <= RECOMMEND_SAME_ARTIST }
+        // La misma canción puede estar guardada dos veces (de un single y de un álbum).
+        val titles = (kept.map { OnlineSongs.matchKey(it.artist, it.title) } + OnlineSongs.matchKey(artist, title)).toMutableSet()
+        val available = availability()   // un .mp3 que ya no está en el móvil no se puede poner
+        return kept + (first + rest).asSequence().map { it.first }
+            .filter { titles.add(OnlineSongs.matchKey(it.artist, it.title)) && available(it.key) }
+            .take(RECOMMEND_COUNT - kept.size)
+            // Una guardada que no está cargada aún no se conoce: sin esto no se encuentra su portada.
+            .onEach { if (it.isOnline && OnlineSongs.tryGet(it.key) == null) OnlineSongs.register(it.toTrack()) }
+    }
+
+    private fun artistKeys(artists: String): Set<String> =
+        artists.split(',', '&', ';').map(OnlineSongs::simplify).filter { it.isNotEmpty() }.toSet() - OnlineSongs.simplify(SongTags.UNKNOWN_ARTIST)
+
+    /** Título y todos sus artistas (sin la marca de YouTube). */
+    private fun describeRecommended(key: String): Pair<String, String> =
+        OnlineSongs.tryGet(key)?.let { it.title to it.artists } ?: describeSong(key)
+
+    /** El género que dijo Deezer al clasificarla, sin volver a preguntar. */
+    private fun knownGenre(key: String): Long? {
+        val (title, artist) = describeRecommended(key)
+        // Las de una lista se clasificaron solo con su primer artista (classify).
+        return catalog.knownGenre(if (OnlineSongs.isOnline(key)) artist.substringBefore(',').trim() else artist, title)
+    }
+
+    fun showRecommendTab(new: Boolean) {
+        recommendNew = new
+        if (new && newPicks == null && newPicksJob?.isActive != true) loadNewPicks()   // también para reintentarlo sin conexión
+    }
+
+    private fun loadNewPicks() {
+        val key = recommendedFor ?: return
+        newPicksError = ""
+        newPicksJob = viewModelScope.launch {
+            delay(500)   // pasando canciones deprisa no se pregunta por cada una
+            try {
+                // Las etiquetas de un .mp3 recién cargado puede que aún no se hayan leído.
+                val (title, artist) = if (OnlineSongs.isOnline(key)) describeRecommended(key)
+                else withContext(Dispatchers.IO) { SongTags.read(context, key) }.let { it.title to it.artist }
+                val track = OnlineSongs.tryGet(key)
+                // Solo el primer artista: con los invitados YouTube no siempre encuentra la canción.
+                val found = YouTubeMusicLibrary.recommend(
+                    if (artist == SongTags.UNKNOWN_ARTIST) "" else artist.substringBefore(',').trim(), title,
+                    YouTubeMusicLibrary.videoId(key), isSong = track?.coverUrl != null,
+                )
+                val owned = library.all.mapTo(HashSet()) { OnlineSongs.matchKey(it.artist, it.title) }
+                owned.add(OnlineSongs.matchKey(artist, title))
+                newPicks = found.filter { it.key !in library && owned.add(OnlineSongs.matchKey(it.artists, it.title)) }.take(RECOMMEND_COUNT)
+            } catch (ex: ListImportException) {
+                newPicksError = ex.message ?: ""
+            }
+        }
+    }
+
+    /** Una tuya: la app va a ella en tu colección (la pestaña Canciones) y la pone. */
+    fun pickOwnRecommendation(key: String) {
+        if (section != Section.Songs) showSection(Section.Songs)
+        pickSearchResult(key)
+    }
+
+    /** La canción nueva abierta en su panel. */
+    var newSong by mutableStateOf<OnlineTrack?>(null)
+        private set
+    /** El panel enseña el vídeo en lugar de la portada. */
+    var newSongOriginal by mutableStateOf(false)
+        private set
+    var newSongError by mutableStateOf("")
+        private set
+    private var newSongClipSought = false   // ya se ha buscado su videoclip
+
+    fun openNewSong(track: OnlineTrack) {
+        stopPreview()   // si se estaba probando una del momento; la música sigue en pausa
+        newSong = track
+        newSongOriginal = false
+        newSongClipSought = false
+        newSongError = ""
+        startPreview(track)
+    }
+
+    fun toggleNewSong() {
+        newSongError = ""
+        newSong?.let(::togglePreview)
+    }
+
+    fun toggleNewSongView() {
+        newSongOriginal = !newSongOriginal
+        val track = newSong ?: return
+        if (newSongOriginal && !newSongClipSought) loadNewSongClip(track)
+    }
+
+    /** Cambia la imagen fija que trae la canción por su videoclip, si lo tiene, por donde iba. */
+    private fun loadNewSongClip(track: OnlineTrack) {
+        newSongClipSought = true
+        viewModelScope.launch {
+            val clip = YouTubeMusicLibrary.findClip(track) ?: return@launch
+            if (newSong !== track) return@launch   // mientras se buscaba se ha cerrado o se ha abierto otra
+            val video = previewVideo
+            if (previewKey != track.key || video == null) {
+                newSongClipSought = false   // no estaba sonando: se busca otra vez si se vuelve a pedir
+                return@launch
+            }
+            previewVideoReady = false   // la portada hasta que el videoclip tenga imagen
+            video.load(listOf(clip, track.id), previewTime.toDouble())
+        }
+    }
+
+    /** Cierra el panel, y la música que sonaba sigue por donde iba. */
+    fun closeNewSong() {
+        newSong = null
+        closePreview()
     }
 
     // ─────────────────────────────── Del momento ───────────────────────────────
@@ -2187,6 +2364,8 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         private const val MAX_SEARCH_RESULTS = 50
+        private const val RECOMMEND_COUNT = 6
+        private const val RECOMMEND_SAME_ARTIST = 3   // como mucho del mismo artista, si hay de otros
         private const val MAX_SIMILAR_RESULTS = 8   // las parecidas, cuando nada coincide
         private const val LARGE_TEXT_KEY = "letraGrande"
 

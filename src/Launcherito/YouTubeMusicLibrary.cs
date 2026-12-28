@@ -44,6 +44,7 @@ public static class YouTubeMusicLibrary
 
     private const string BrowseUrl = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false";
     private const string SearchUrl = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
+    private const string NextUrl = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false";
     private const string SuggestionsUrl = "https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false";
     // Filtro de la búsqueda (el mismo que usa su web): entre las dos partes van dos letras que dicen
     // si se buscan canciones, vídeos, álbumes o artistas.
@@ -154,6 +155,75 @@ public static class YouTubeMusicLibrary
                               .DistinctBy(item => item.Id).Take(MaxSearchResults).ToList(),
             CorrectedQuery(page.RootElement, "showingResultsForRenderer"));   // YouTube ya la ha corregido él
         return (found, CorrectedQuery(page.RootElement, "didYouMeanRenderer"));
+    }
+
+    /// <summary>
+    /// Canciones parecidas a una: la radio que YouTube Music monta a partir de ella (unas 50), de la más
+    /// a la menos cercana. <paramref name="videoId"/> es el suyo si es de YouTube Music. Si no lo es, o es
+    /// un videoclip (<paramref name="isSong"/> false), se busca antes la canción: la radio de un videoclip
+    /// da más videoclips, sin portada de álbum. Vacía si no se encuentra la canción.
+    /// </summary>
+    /// <exception cref="ListImportException">Sin conexión o YouTube Music no responde.</exception>
+    public static async Task<IReadOnlyList<OnlineTrack>> RecommendAsync(string artist, string title, string? videoId, bool isSong)
+    {
+        if (videoId is null || !isSong)
+        {
+            string query = $"{artist} {title}".Trim();
+            var found = await SearchAsync(query, YouTubeSearchKind.Songs);
+            // YouTube siempre devuelve algo: vale si es esa canción o, al menos, otra del mismo artista.
+            var near = found.Tracks.Where(track => artist.Length == 0 || SimilarText.Score(artist, track.Artists) >= SameText).ToList();
+            videoId = (near.FirstOrDefault(track => SimilarText.Score(title, track.Title) >= SameText)
+                       ?? (artist.Length > 0 ? near.FirstOrDefault() : null))?.Id ?? videoId;
+        }
+        if (videoId is null)
+            return [];
+
+        using var page = await PostAsync(NextUrl,
+            new Dictionary<string, object> { ["videoId"] = videoId, ["playlistId"] = "RDAMVM" + videoId, ["isAudioOnly"] = true },
+            "YouTube Music no da recomendaciones ahora mismo.",
+            "YouTube ha cambiado su forma de responder y no se pueden leer las recomendaciones.");
+        return FindAll(page.RootElement, "playlistPanelVideoRenderer").Select(ReadRadioTrack).OfType<OnlineTrack>()
+            .Where(track => track.Id != videoId).DistinctBy(track => track.Id).ToList();
+    }
+
+    /// <summary>
+    /// Id del videoclip de una canción, o null si no se encuentra. El vídeo de una «canción» de YouTube
+    /// Music es una imagen fija con la portada; el videoclip es otro vídeo, que hay que buscar.
+    /// </summary>
+    public static async Task<string?> FindClipAsync(OnlineTrack track)
+    {
+        if (track.CoverUrl is null)
+            return null;   // ya es un vídeo
+        try
+        {
+            var found = await SearchAsync($"{track.MainArtist} {track.Title}", YouTubeSearchKind.Videos);
+            return found.Tracks.FirstOrDefault(clip =>
+                SimilarText.Score(track.Title, clip.Title) >= SameText &&
+                SimilarText.Score(track.MainArtist, clip.Artists) >= SameText &&
+                // Ni remezclas de diez minutos ni recopilaciones.
+                (track.Duration == TimeSpan.Zero || clip.Duration == TimeSpan.Zero ||
+                 (clip.Duration - track.Duration).Duration() < TimeSpan.FromSeconds(75)))?.Id;
+        }
+        catch (ListImportException)
+        {
+            return null;   // se queda con su vídeo
+        }
+    }
+
+    private const double SameText = 0.7;   // parecido con lo buscado para dar un título o un artista por el mismo
+
+    /// <summary>Una canción de la radio: "Artista y Artista • Álbum • 2026" bajo el título.</summary>
+    private static OnlineTrack? ReadRadioTrack(JsonElement item)
+    {
+        string title = item.TryGetProperty("title", out var name) ? TextOf(name) : "";
+        if (StringOf(item, "videoId") is not { } videoId || title.Length == 0)
+            return null;
+        string artists = ArtistsOf(item.TryGetProperty("longBylineText", out var byline) ? Runs(byline) : []);
+        string videoType = VideoTypeOf(item);
+        if (videoType != SongVideoType)
+            (title, artists) = CleanVideoTitle(title, artists, uploadedByUser: videoType == "MUSIC_VIDEO_TYPE_UGC");
+        var duration = ParseDuration(item.TryGetProperty("lengthText", out var length) ? TextOf(length) : null);
+        return new OnlineTrack(OnlineSource.YouTubeMusic, videoId, title, artists, duration, SquareCover(item));
     }
 
     private static string? CorrectedQuery(JsonElement root, string renderer) =>
@@ -402,33 +472,47 @@ public static class YouTubeMusicLibrary
         if (videoId is null || title.Length == 0)
             return null;
 
-        // Los artistas son los textos que llevan a su página; los separadores (" & ", ", ") no.
-        // Lo que va tras " • " (visualizaciones, año) no es del artista.
-        var artistRuns = columns.Count > 1 ? columns[1].TakeWhile(run => StringOf(run, "text") != " • ").ToList() : [];
-        var linked = artistRuns.Where(run => run.TryGetProperty("navigationEndpoint", out _))
-                               .Select(run => StringOf(run, "text")).OfType<string>().ToList();
-        string artists = linked.Count > 0 ? string.Join(", ", linked)
-            : string.Concat(artistRuns.Select(run => StringOf(run, "text"))).Trim();
-        if (artists.Length == 0)
-            artists = SongInfo.UnknownArtist;
+        string artists = ArtistsOf(columns.Count > 1 ? columns[1] : []);
 
         if (columns.Count > 2 && string.Concat(columns[2].Select(run => StringOf(run, "text"))).Trim() is { Length: > 0 } albumName)
             album = albumName;
 
         // "Canción" de YouTube Music (con su portada cuadrada) o vídeo: videoclip oficial (OMV) o subido por alguien (UGC).
-        string videoType = FindAll(item, "musicVideoType").Select(StringOf).FirstOrDefault(type => type is not null) ?? "";
-        if (videoType != "MUSIC_VIDEO_TYPE_ATV")
+        string videoType = VideoTypeOf(item);
+        if (videoType != SongVideoType)
             (title, artists) = CleanVideoTitle(title, artists, uploadedByUser: videoType == "MUSIC_VIDEO_TYPE_UGC");
 
+        return new OnlineTrack(OnlineSource.YouTubeMusic, videoId, title, artists, ReadDuration(item, columns), SquareCover(item));
+    }
+
+    private const string SongVideoType = "MUSIC_VIDEO_TYPE_ATV";
+
+    private static string VideoTypeOf(JsonElement item) =>
+        FindAll(item, "musicVideoType").Select(StringOf).FirstOrDefault(type => type is not null) ?? "";
+
+    /// <summary>
+    /// Los artistas son los textos que llevan a su página; los separadores (" y ", ", ") no. Lo que va
+    /// tras " • " (álbum, visualizaciones, año) no es del artista.
+    /// </summary>
+    private static string ArtistsOf(IEnumerable<JsonElement> runs)
+    {
+        var artistRuns = runs.TakeWhile(run => StringOf(run, "text") != " • ").ToList();
+        var linked = artistRuns.Where(run => run.TryGetProperty("navigationEndpoint", out _))
+                               .Select(run => StringOf(run, "text")).OfType<string>().ToList();
+        string artists = linked.Count > 0 ? string.Join(", ", linked)
+            : string.Concat(artistRuns.Select(run => StringOf(run, "text"))).Trim();
+        return artists.Length > 0 ? artists : SongInfo.UnknownArtist;
+    }
+
+    /// <summary>La portada cuadrada de Google, a 544 px; null en un vídeo (i.ytimg.com), que se busca con su id.</summary>
+    private static string? SquareCover(JsonElement item)
+    {
         string? thumbnail = item.TryGetProperty("thumbnail", out var thumb)
             ? FindAll(thumb, "url").Select(StringOf).LastOrDefault(url => url is not null)
             : null;
-        // La portada cuadrada de Google se pide a 544 px; la de un vídeo (i.ytimg.com) se busca con su id.
-        string? cover = thumbnail is not null && !thumbnail.Contains("ytimg.com", StringComparison.OrdinalIgnoreCase)
+        return thumbnail is not null && !thumbnail.Contains("ytimg.com", StringComparison.OrdinalIgnoreCase)
             ? ThumbSizePattern.Replace(thumbnail, "=w544-h544")
             : null;
-
-        return new OnlineTrack(OnlineSource.YouTubeMusic, videoId, title, artists, ReadDuration(item, columns), cover);
     }
 
     /// <summary>
@@ -465,6 +549,11 @@ public static class YouTubeMusicLibrary
             ? columns[1].Select(run => StringOf(run, "text")?.Trim())
                         .LastOrDefault(t => t is not null && DurationPattern.IsMatch(t))
             : null;
+        return ParseDuration(text);
+    }
+
+    private static TimeSpan ParseDuration(string? text)
+    {
         if (text is null)
             return TimeSpan.Zero;
         long seconds = 0;

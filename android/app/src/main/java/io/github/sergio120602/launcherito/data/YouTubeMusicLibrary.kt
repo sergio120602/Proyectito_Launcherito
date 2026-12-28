@@ -7,6 +7,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import android.net.Uri
 import java.io.IOException
+import kotlin.math.abs
 
 /** Qué se busca en YouTube: una pestaña del buscador. [filter]: sus letras en el filtro de YouTube Music. */
 enum class YouTubeSearchKind(val label: String, val filter: String) {
@@ -46,6 +47,7 @@ object YouTubeMusicLibrary {
 
     private const val BROWSE_URL = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false"
     private const val SEARCH_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
+    private const val NEXT_URL = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false"
     private const val SUGGESTIONS_URL = "https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false"
     // Filtro de la búsqueda (el mismo que usa su web): entre las dos partes van dos letras que dicen
     // si se buscan canciones, vídeos, álbumes o artistas.
@@ -135,6 +137,68 @@ object YouTubeMusicLibrary {
         )
         return found to correctedQuery(page, "didYouMeanRenderer")
     }
+
+    /**
+     * Canciones parecidas a una: la radio que YouTube Music monta a partir de ella (unas 50), de la más a
+     * la menos cercana. [videoId] es el suyo si es de YouTube Music. Si no lo es, o es un videoclip
+     * ([isSong] false), se busca antes la canción: la radio de un videoclip da más videoclips, sin portada
+     * de álbum. Vacía si no se encuentra la canción.
+     */
+    @Throws(ListImportException::class)
+    suspend fun recommend(artist: String, title: String, videoId: String?, isSong: Boolean): List<OnlineTrack> = withContext(Dispatchers.IO) {
+        var seed = videoId
+        if (seed == null || !isSong) {
+            val found = search("$artist $title".trim(), YouTubeSearchKind.Songs)
+            // YouTube siempre devuelve algo: vale si es esa canción o, al menos, otra del mismo artista.
+            val near = found.tracks.filter { artist.isEmpty() || SimilarText.score(artist, it.artists) >= SAME_TEXT }
+            seed = (near.firstOrNull { SimilarText.score(title, it.title) >= SAME_TEXT }
+                ?: if (artist.isNotEmpty()) near.firstOrNull() else null)?.id ?: seed
+        }
+        if (seed == null) return@withContext emptyList()
+        val page = post(
+            NEXT_URL, mapOf("videoId" to seed, "playlistId" to "RDAMVM$seed", "isAudioOnly" to true),
+            "YouTube Music no da recomendaciones ahora mismo.",
+            "YouTube ha cambiado su forma de responder y no se pueden leer las recomendaciones.",
+        )
+        findAll(page, "playlistPanelVideoRenderer").filterIsInstance<JSONObject>().mapNotNull(::readRadioTrack)
+            .filter { it.id != seed }.distinctBy { it.id }.toList()
+    }
+
+    /** Una canción de la radio: "Artista y Artista • Álbum • 2026" bajo el título. */
+    private fun readRadioTrack(item: JSONObject): OnlineTrack? {
+        val videoId = item.optStringOrNull("videoId") ?: return null
+        var title = textOf(item.opt("title"))
+        if (title.isEmpty()) return null
+        var artists = artistsOf(runs(item.opt("longBylineText")).toList())
+        val videoType = videoTypeOf(item)
+        if (videoType != SONG_VIDEO_TYPE) {
+            val clean = cleanVideoTitle(title, artists, uploadedByUser = videoType == "MUSIC_VIDEO_TYPE_UGC")
+            title = clean.first
+            artists = clean.second
+        }
+        return OnlineTrack(OnlineSource.YouTubeMusic, videoId, title, artists, parseDuration(textOf(item.opt("lengthText"))), squareCover(item))
+    }
+
+    /**
+     * Id del videoclip de una canción, o null si no se encuentra. El vídeo de una «canción» de YouTube
+     * Music es una imagen fija con la portada; el videoclip es otro vídeo, que hay que buscar.
+     */
+    suspend fun findClip(track: OnlineTrack): String? {
+        if (track.coverUrl == null) return null   // ya es un vídeo
+        return try {
+            search("${track.mainArtist} ${track.title}", YouTubeSearchKind.Videos).tracks.firstOrNull { clip ->
+                SimilarText.score(track.title, clip.title) >= SAME_TEXT &&
+                    SimilarText.score(track.mainArtist, clip.artists) >= SAME_TEXT &&
+                    // Ni remezclas de diez minutos ni recopilaciones.
+                    (track.durationMs == 0L || clip.durationMs == 0L || abs(clip.durationMs - track.durationMs) < 75_000)
+            }?.id
+        } catch (_: ListImportException) {
+            null   // se queda con su vídeo
+        }
+    }
+
+    // Parecido con lo buscado para dar un título o un artista por el mismo.
+    private const val SAME_TEXT = 0.7
 
     private fun correctedQuery(root: JSONObject, renderer: String): String? =
         findAll(root, renderer).flatMap { findAll(it, "correctedQuery") }.map(::textOf).firstOrNull { it.isNotEmpty() }
@@ -319,33 +383,41 @@ object YouTubeMusicLibrary {
         var title = columns[0].joinToString("") { it.optString("text") }.trim()
         if (videoId == null || title.isEmpty()) return null
 
-        // Los artistas son los textos que llevan a su página; los separadores (" & ", ", ") no.
-        // Lo que va tras " • " (visualizaciones, año) no es del artista.
-        val artistRuns = columns.getOrNull(1).orEmpty().takeWhile { it.optString("text") != " • " }
-        val linked = artistRuns.filter { it.has("navigationEndpoint") }.map { it.optString("text") }
-        var artists = if (linked.isNotEmpty()) linked.joinToString(", ")
-        else artistRuns.joinToString("") { it.optString("text") }.trim()
-        if (artists.isEmpty()) artists = SongTags.UNKNOWN_ARTIST
-
+        var artists = artistsOf(columns.getOrNull(1).orEmpty())
         val album = columns.getOrNull(2)?.joinToString("") { it.optString("text") }?.trim()?.takeIf { it.isNotEmpty() }
 
         // "Canción" de YouTube Music (con su portada cuadrada) o vídeo: videoclip oficial (OMV) o subido por alguien (UGC).
-        val videoType = findAll(item, "musicVideoType").filterIsInstance<String>().firstOrNull() ?: ""
-        if (videoType != "MUSIC_VIDEO_TYPE_ATV") {
+        val videoType = videoTypeOf(item)
+        if (videoType != SONG_VIDEO_TYPE) {
             val clean = cleanVideoTitle(title, artists, uploadedByUser = videoType == "MUSIC_VIDEO_TYPE_UGC")
             title = clean.first
             artists = clean.second
         }
 
-        val thumbnail = item.optJSONObject("thumbnail")?.let { thumb ->
-            findAll(thumb, "url").filterIsInstance<String>().lastOrNull()
-        }
-        // La portada cuadrada de Google se pide a 544 px; la de un vídeo (i.ytimg.com) se busca con su id.
-        val cover = thumbnail?.takeIf { !it.contains("ytimg.com", ignoreCase = true) }
-            ?.let { thumbSizePattern.replace(it, "=w544-h544") }
-
-        return OnlineTrack(OnlineSource.YouTubeMusic, videoId, title, artists, readDuration(item, columns), cover) to album
+        return OnlineTrack(OnlineSource.YouTubeMusic, videoId, title, artists, readDuration(item, columns), squareCover(item)) to album
     }
+
+    private const val SONG_VIDEO_TYPE = "MUSIC_VIDEO_TYPE_ATV"
+
+    private fun videoTypeOf(item: JSONObject): String =
+        findAll(item, "musicVideoType").filterIsInstance<String>().firstOrNull() ?: ""
+
+    /**
+     * Los artistas son los textos que llevan a su página; los separadores (" y ", ", ") no. Lo que va
+     * tras " • " (álbum, visualizaciones, año) no es del artista.
+     */
+    private fun artistsOf(runs: List<JSONObject>): String {
+        val artistRuns = runs.takeWhile { it.optString("text") != " • " }
+        val linked = artistRuns.filter { it.has("navigationEndpoint") }.map { it.optString("text") }
+        val artists = if (linked.isNotEmpty()) linked.joinToString(", ") else artistRuns.joinToString("") { it.optString("text") }.trim()
+        return artists.ifEmpty { SongTags.UNKNOWN_ARTIST }
+    }
+
+    /** La portada cuadrada de Google, a 544 px; null en un vídeo (i.ytimg.com), que se busca con su id. */
+    private fun squareCover(item: JSONObject): String? =
+        item.optJSONObject("thumbnail")?.let { thumb -> findAll(thumb, "url").filterIsInstance<String>().lastOrNull() }
+            ?.takeIf { !it.contains("ytimg.com", ignoreCase = true) }
+            ?.let { thumbSizePattern.replace(it, "=w544-h544") }
 
     /**
      * Título de un vídeo como título de canción: "Artista - Canción (Official Video)" → "Canción".
@@ -376,6 +448,10 @@ object YouTubeMusicLibrary {
         val text = item.optJSONArray("fixedColumns")?.let { fixed -> runs(fixed).map { it.optString("text") }.firstOrNull { it.isNotEmpty() } }
             ?: columns.getOrNull(1)?.map { it.optString("text").trim() }?.lastOrNull { durationPattern.matches(it) }
             ?: return 0
+        return parseDuration(text)
+    }
+
+    private fun parseDuration(text: String): Long {
         var seconds = 0L
         for (part in text.split(':')) {
             seconds = seconds * 60 + (part.toIntOrNull() ?: return 0)
@@ -399,7 +475,7 @@ object YouTubeMusicLibrary {
         post(BROWSE_URL, mapOf(field to value), notFound, "YouTube Music ha cambiado su forma de responder y no se puede leer la lista.")
 
     /** Petición al servicio de la web de YouTube Music (browse o search) con los datos de su cliente. Bloquea. */
-    private fun post(url: String, fields: Map<String, String>, failed: String, unreadable: String): JSONObject {
+    private fun post(url: String, fields: Map<String, Any>, failed: String, unreadable: String): JSONObject {
         val body = JSONObject()
             .put("context", JSONObject().put("client", JSONObject()
                 .put("clientName", "WEB_REMIX").put("clientVersion", CLIENT_VERSION).put("hl", "es").put("gl", "ES")))

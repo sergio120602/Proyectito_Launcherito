@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -113,8 +114,11 @@ fun PlayerScreen(vm: LauncheritoViewModel, onLoadFiles: () -> Unit) {
             }
             SearchResults(vm)
         }
-        // En artistas y géneros los controles van abajo.
-        if (vm.section != Section.Songs) BottomBar(vm)
+        // En artistas y géneros los controles van abajo, con las recomendadas encima.
+        if (vm.section != Section.Songs) {
+            RecommendationStrip(vm, Modifier.padding(horizontal = 10.dp))
+            BottomBar(vm)
+        }
     }
 }
 
@@ -338,7 +342,9 @@ private fun StatusText(vm: LauncheritoViewModel, modifier: Modifier) {
 
 /** Vista original: la carátula grande (o el vídeo de YouTube de la canción), el título y los controles. */
 @Composable
-private fun SingleView(vm: LauncheritoViewModel) {
+private fun SingleView(vm: LauncheritoViewModel) = BoxWithConstraints(Modifier.fillMaxSize()) {
+    // La carátula se encoge lo justo para que quepan las recomendadas y los controles sin desplazarse.
+    val coverSize = (maxHeight - SingleViewRest).coerceIn(220.dp, 400.dp)
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -346,7 +352,7 @@ private fun SingleView(vm: LauncheritoViewModel) {
         val video = vm.songVideo
         // Marco 16:9 para el vídeo y cuadrado para la carátula.
         Box(
-            Modifier.widthIn(max = if (vm.videoShown) 560.dp else 400.dp).fillMaxWidth()
+            Modifier.widthIn(max = if (vm.videoShown) 560.dp else coverSize).fillMaxWidth()
                 .aspectRatio(if (vm.videoShown) 16f / 9f else 1f)
                 .clip(RoundedCornerShape(16.dp)).background(EmptyFill),
             contentAlignment = Alignment.Center,
@@ -374,13 +380,17 @@ private fun SingleView(vm: LauncheritoViewModel) {
                 )
             }
         }
-        Spacer(Modifier.size(18.dp))
+        Spacer(Modifier.size(12.dp))
         Text(vm.title, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(vm.artist, fontSize = 15.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.size(10.dp))
+        Spacer(Modifier.size(6.dp))
+        RecommendationStrip(vm)
         PlayerControls(vm, Modifier.widthIn(max = 480.dp).fillMaxWidth())
     }
 }
+
+/** Lo que ocupan en la vista original el título, las recomendadas y los controles. */
+private val SingleViewRest = 330.dp
 
 /**
  * Coloca la vista del vídeo. Es siempre la misma vista (no se recarga): si estaba en otro sitio, se

@@ -6,6 +6,17 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ## [Sin publicar]
 
+## [1.14] - 2026-12-28
+
+### Añadido
+- **Recomendadas** (Windows y Android): mientras suena una canción, encima de los controles sale una franja con seis canciones para seguir escuchando, y dos pestañas para elegir de dónde salen:
+  - **Tuyas**: de «Tus canciones», primero las del mismo artista y del mismo género. Al pulsar una, el programa va a ella en tu colección y la pone (si no estaba cargada, la carga).
+  - **Nuevas**: canciones de YouTube Music parecidas a la que suena y que aún no tienes.
+- **Panel de una canción nueva**: portada del álbum en grande, barra de reproducción y botón **Guardar**. Con *Vista original* se ve su videoclip en lugar de la portada, si lo tiene. La música que sonaba se pausa mientras tanto y sigue al cerrarlo.
+
+### Cambiado
+- En la vista original, la carátula deja sitio a las recomendadas. En el móvil tumbado no salen, para no quitar espacio.
+
 ## [1.13] - 2026-12-28
 
 ### Añadido

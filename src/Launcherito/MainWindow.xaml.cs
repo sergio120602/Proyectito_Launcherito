@@ -564,6 +564,7 @@ public partial class MainWindow : Window
         _ = ShowMetadataAsync(path);
         UpdatePosition();
         SetActiveTile(path);
+        RecommendFor(path);
 
         SeekSlider.Value = 0;
         _shownSecond = 0;
@@ -1542,6 +1543,7 @@ public partial class MainWindow : Window
 
         SongCountText.Text = songs.Count == 1 ? "1 canción" : $"{songs.Count} canciones";
         UpdateLibraryButtons();
+        KeepRecommendations();
         Dispatcher.BeginInvoke(UpdateVisibleCovers, DispatcherPriority.Loaded);
         // Entrada de las nuevas y desplazamiento de las demás en cuanto el mosaico se recoloque, antes
         // de pintarlo: con BeginInvoke se llegaría a ver un fotograma con las teselas ya en su sitio.
@@ -1600,6 +1602,7 @@ public partial class MainWindow : Window
         BarSongInfo.Cursor = _barInMosaic ? Cursors.Hand : null;
         BarSongInfo.ToolTip = _barInMosaic ? "Ir a la portada de la canción que suena" : null;
         MoveControls();
+        MoveRecommendations();
     }
 
     /// <summary>

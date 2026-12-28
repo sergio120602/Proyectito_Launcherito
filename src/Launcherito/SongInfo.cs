@@ -80,6 +80,10 @@ public sealed record SongInfo(string Title, string Artist, BitmapImage? Cover)
         };
     }
 
+    /// <summary>Portada de una canción de la que aún no se ha guardado nada, o null. Bloquea el hilo que la pide.</summary>
+    public static BitmapImage? ReadCover(OnlineTrack track, int maxSize) =>
+        OnlineSongs.GetCoverData(track) is { } data ? LoadImage(data, maxSize) : null;
+
     /// <summary>Entrega a TagLib un stream de solo lectura ya abierto; el stream lo cierra quien lo creó.</summary>
     private sealed class ReadOnlyAbstraction(string name, Stream stream) : TagLib.File.IFileAbstraction
     {

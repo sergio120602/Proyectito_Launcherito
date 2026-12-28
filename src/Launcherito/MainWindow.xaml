@@ -679,6 +679,7 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
             <!-- Barra superior. Arriba: inicio, pestañas | buscador | editar y cambio de vista.
@@ -918,9 +919,10 @@
             </Grid>
 
             <!-- Vista original: una canción -->
-            <Grid x:Name="SingleView" Grid.Row="1" Margin="36,8,36,36">
+            <Grid x:Name="SingleView" Grid.Row="1" Margin="36,8,36,20">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
@@ -947,16 +949,19 @@
                     </Border>
                 </Viewbox>
 
-                <StackPanel Grid.Row="1" Margin="0,24,0,0">
+                <StackPanel Grid.Row="1" Margin="0,16,0,0">
                     <TextBlock x:Name="TitleText" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                                HorizontalAlignment="Center"/>
                     <TextBlock x:Name="ArtistText" FontSize="15" Foreground="{StaticResource Muted}" Margin="0,4,0,0"
                                TextTrimming="CharacterEllipsis" HorizontalAlignment="Center"/>
                 </StackPanel>
 
+                <!-- Recomendadas: aquí van justo encima de los controles; en las demás vistas, encima de la barra de abajo -->
+                <Border x:Name="SingleRecommendHost" Grid.Row="2" Margin="0,12,0,0"/>
+
                 <!-- Barra y botones: un único juego de controles que se mueve entre esta vista y la
                      portada activa del mosaico (MainWindow.MoveControls). -->
-                <Border x:Name="OriginalControlsHost" Grid.Row="2" Margin="0,22,0,0" MaxWidth="560">
+                <Border x:Name="OriginalControlsHost" Grid.Row="3" Margin="0,10,0,0" MaxWidth="560">
                     <StackPanel x:Name="ControlsPanel">
                         <Slider x:Name="SeekSlider" Style="{StaticResource SeekBar}" Minimum="0" Maximum="1"
                                 PreviewMouseLeftButtonUp="SeekSlider_PreviewMouseLeftButtonUp"
@@ -1002,10 +1007,62 @@
                 </Border>
             </Grid>
 
+            <!-- Canciones recomendadas según la que suena: de «Tus canciones» o nuevas de YouTube Music. Es un
+                 único panel que se mueve entre este hueco y el de la vista original (MoveRecommendations). -->
+            <Border x:Name="BarRecommendHost" Grid.Row="2" Background="#0E0E0E" Padding="20,8,20,4"
+                    BorderBrush="#222222" BorderThickness="0,1,0,0">
+                <Grid x:Name="RecommendPanel">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="70"/>
+                    </Grid.RowDefinitions>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Recomendadas" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                        <Button x:Name="RecommendOwnTab" Style="{StaticResource TabButton}" Content="Tuyas" FontSize="12" Padding="12,4"
+                                ToolTip="De tus canciones guardadas" Click="RecommendOwnTab_Click"/>
+                        <Button x:Name="RecommendNewTab" Style="{StaticResource TabButton}" Content="Nuevas" FontSize="12" Padding="12,4"
+                                ToolTip="Canciones que aún no tienes" Click="RecommendNewTab_Click"/>
+                    </StackPanel>
+                    <TextBlock x:Name="RecommendStatus" Grid.Row="1" FontSize="13" Foreground="{StaticResource Muted}"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <!-- La rueda del ratón las pasa de lado -->
+                    <ScrollViewer x:Name="RecommendScroll" Grid.Row="1" Margin="0,4,0,0" Focusable="False"
+                                  HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                                  PreviewMouseWheel="RecommendScroll_PreviewMouseWheel">
+                        <ScrollViewer.Resources>
+                            <Style TargetType="ScrollBar">
+                                <Setter Property="Height" Value="8"/>
+                                <Setter Property="MinHeight" Value="0"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ScrollBar">
+                                            <Grid Background="Transparent">
+                                                <Track x:Name="PART_Track">
+                                                    <Track.Thumb>
+                                                        <Thumb>
+                                                            <Thumb.Template>
+                                                                <ControlTemplate TargetType="Thumb">
+                                                                    <Border Background="#3A3A3A" CornerRadius="2" Height="4"/>
+                                                                </ControlTemplate>
+                                                            </Thumb.Template>
+                                                        </Thumb>
+                                                    </Track.Thumb>
+                                                </Track>
+                                            </Grid>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ScrollViewer.Resources>
+                        <StackPanel x:Name="RecommendList" Orientation="Horizontal"/>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+
             <!-- Barra de reproducción de abajo. Siempre en Artistas, Géneros y Playlists; en el mosaico,
                  solo cuando la portada que suena (con sus controles) se ha perdido de vista al desplazarse.
                  Los controles son los mismos que van dentro de la portada: se mueven aquí (MoveControls). -->
-            <Border x:Name="PlayerBar" Grid.Row="2" Background="#0E0E0E" Padding="20,10,20,8"
+            <Border x:Name="PlayerBar" Grid.Row="3" Background="#0E0E0E" Padding="20,10,20,8"
                     BorderBrush="#222222" BorderThickness="0,1,0,0" Visibility="Collapsed">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -1206,6 +1263,71 @@
                                   Focusable="False">
                         <StackPanel x:Name="YouTubeResults"/>
                     </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Panel de una canción nueva recomendada: la portada (o su vídeo, en vista original), la barra de
+             reproducción y Guardar. Suena sin guardarla; al cerrar vuelve la música que había. -->
+        <Grid x:Name="NewSongOverlay" Background="#E6000000" Visibility="Collapsed" Focusable="True"
+              FocusVisualStyle="{x:Null}" KeyDown="NewSongOverlay_KeyDown">
+            <Border Background="#161616" CornerRadius="18" Padding="28,16,28,20" Margin="20" MaxWidth="620" MaxHeight="760">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="Canción nueva" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource Muted}"
+                               VerticalAlignment="Center"/>
+                    <Button Style="{StaticResource IconButton}" Width="36" Height="36" FontSize="14"
+                            Content="&#xE711;" ToolTip="Cerrar (Esc)" AutomationProperties.Name="Cerrar"
+                            HorizontalAlignment="Right" Click="NewSongClose_Click"/>
+
+                    <Viewbox Grid.Row="1" Stretch="Uniform" MaxWidth="560" Margin="0,10,0,0">
+                        <Border x:Name="NewSongFrame" Width="400" Height="400" CornerRadius="16" Background="#222222">
+                            <Grid>
+                                <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           FontSize="120" Foreground="#3A3A3A" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Border x:Name="NewSongCover" CornerRadius="16"/>
+                                <Border x:Name="NewSongVideoHost" Opacity="0" IsHitTestVisible="False"
+                                        SizeChanged="NewSongVideoHost_SizeChanged"/>
+                            </Grid>
+                        </Border>
+                    </Viewbox>
+
+                    <StackPanel Grid.Row="2" Margin="0,16,0,0">
+                        <TextBlock x:Name="NewSongTitle" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                   HorizontalAlignment="Center"/>
+                        <TextBlock x:Name="NewSongArtist" FontSize="15" Foreground="{StaticResource Muted}" Margin="0,4,0,0"
+                                   TextTrimming="CharacterEllipsis" HorizontalAlignment="Center"/>
+                        <TextBlock x:Name="NewSongStatus" FontSize="13" Foreground="{StaticResource DangerRed}" Margin="0,4,0,0"
+                                   TextWrapping="Wrap" TextAlignment="Center"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="3" Margin="0,6,0,0">
+                        <Slider x:Name="NewSongSeek" Style="{StaticResource SeekBar}" ValueChanged="NewSongSeek_ValueChanged"
+                                AutomationProperties.Name="Posición de la canción nueva"/>
+                        <Grid>
+                            <TextBlock x:Name="NewSongTime" FontSize="12" Foreground="{StaticResource Muted}"/>
+                            <TextBlock x:Name="NewSongTotal" FontSize="12" Foreground="{StaticResource Muted}" HorizontalAlignment="Right"/>
+                        </Grid>
+                    </StackPanel>
+
+                    <Grid Grid.Row="4" Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <!-- Dice la vista a la que se cambia, como el botón de arriba del reproductor -->
+                        <Button x:Name="NewSongViewButton" Style="{StaticResource PillButton}" HorizontalAlignment="Left"
+                                VerticalAlignment="Center" Click="NewSongView_Click"/>
+                        <Button x:Name="NewSongPlay" Grid.Column="1" Style="{StaticResource RoundButton}" Click="NewSongPlay_Click"/>
+                        <Border x:Name="NewSongSaveHost" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    </Grid>
                 </Grid>
             </Border>
         </Grid>

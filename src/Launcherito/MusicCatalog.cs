@@ -55,6 +55,11 @@ public sealed class MusicCatalog
         return genreId is { } id ? await GetGenreInfoAsync(id) : null;
     }
 
+    /// <summary>Id del género de una canción ya consultada alguna vez, sin preguntar a Deezer; null si no se sabe.</summary>
+    public long? KnownGenre(string artist, string title) =>
+        _cache.Tracks.TryGetValue($"{Normalize(artist)}|{Normalize(title)}", out long? album) && album is { } id &&
+        _cache.Albums.TryGetValue(id, out long? genre) ? genre : null;
+
     /// <summary>URL de la foto de un artista, o null si Deezer no lo conoce.</summary>
     public async Task<string?> GetArtistPictureAsync(string artist)
     {

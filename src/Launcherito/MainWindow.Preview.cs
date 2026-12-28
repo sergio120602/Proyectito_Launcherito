@@ -17,8 +17,8 @@ public partial class MainWindow
 {
     private static readonly Brush PreviewFill = Frozen(new SolidColorBrush(Color.FromRgb(0x0B, 0x0B, 0x0B)));
 
-    /// <summary>Los controles de una fila.</summary>
-    private sealed record PreviewBar(OnlineTrack Track, Button Button, Slider Slider, TextBlock Time);
+    /// <summary>Los controles de una fila, o los del panel de una canción nueva (que enseña aparte lo que dura: Total).</summary>
+    private sealed record PreviewBar(OnlineTrack Track, Button Button, Slider Slider, TextBlock Time, TextBlock? Total = null);
 
     private PreviewBar? _preview;          // la fila que se está probando
     private bool _previewPlaying;
@@ -26,6 +26,8 @@ public partial class MainWindow
     private bool _previewAlternatives;     // ya se han buscado otros vídeos de la canción
     private bool _resumeAfterPreview;      // sonaba música antes de probar
     private YouTubeVideo? _previewVideo;   // se reutiliza de una fila a otra; se libera al cerrar
+    private Decorator? _previewVideoHost;  // PreviewVideoHost (solo se oye) o NewSongVideoHost (a la vista)
+    private bool _previewVideoReady;       // ya se ve la imagen del vídeo
 
     /// <summary>▶, barra y tiempo, en una píldora.</summary>
     private Border CreatePreviewBar(OnlineTrack track)
@@ -61,7 +63,7 @@ public partial class MainWindow
         var bar = new PreviewBar(track, button, slider, time);
         ResetPreviewBar(bar);
         // Si la lista se ha redibujado mientras se probaba esta canción, sigue en su fila nueva.
-        if (IsPreviewing(track))
+        if (IsPreviewing(track) && _newSongBar is null)
         {
             var previous = _preview!;
             _preview = bar;
@@ -91,7 +93,16 @@ public partial class MainWindow
         SetPreviewTime(bar, 0, Math.Max(1, bar.Track.Duration.TotalSeconds));
         bar.Slider.IsEnabled = false;
         bar.Slider.Opacity = 0.5;
-        bar.Time.Text = bar.Track.Duration > TimeSpan.Zero ? Format(bar.Track.Duration) : "";
+        string total = bar.Track.Duration > TimeSpan.Zero ? Format(bar.Track.Duration) : "";
+        if (bar.Total is null)
+        {
+            bar.Time.Text = total;
+        }
+        else
+        {
+            bar.Time.Text = "0:00";
+            bar.Total.Text = total;
+        }
     }
 
     private bool IsPreviewing(OnlineTrack track) => _preview?.Track.Key == track.Key;
@@ -154,6 +165,8 @@ public partial class MainWindow
         PauseForPreview();
         _preview = bar;
         _previewPlaying = true;
+        _previewVideoReady = false;
+        ShowNewSongPicture();
         ActivatePreviewBar(bar);
         bar.Time.Text = "…";   // hasta que empiece a sonar
         _previewVideo?.Hold();   // la anterior no vuelve a sonar mientras se busca y se carga esta
@@ -182,7 +195,7 @@ public partial class MainWindow
 
         var video = CreatePreviewVideo();
         _previewVideo = video;
-        PreviewVideoHost.Child = video.View;
+        MovePreviewVideo();
         if (!_previewPlaying)
             video.Pause();   // se ha pausado mientras se buscaba
         try
@@ -210,6 +223,15 @@ public partial class MainWindow
                 return;
             SetPreviewTime(bar, progress.Time, progress.Duration);
             bar.Time.Text = Format(TimeSpan.FromSeconds(progress.Time));
+            if (bar.Total is { } total)
+                total.Text = Format(TimeSpan.FromSeconds(progress.Duration));
+        };
+        video.Playing += (_, _) =>
+        {
+            if (_previewVideo != video || _preview is null)
+                return;
+            _previewVideoReady = true;
+            ShowNewSongPicture();
         };
         video.Ended += (_, _) =>
         {
@@ -255,7 +277,9 @@ public partial class MainWindow
     /// <summary>En el buscador o, si se está probando una del momento, en el aviso de arriba.</summary>
     private void ShowPreviewError(string text)
     {
-        if (YouTubeOverlay.IsVisible)
+        if (_newSongBar is not null)
+            NewSongStatus.Text = text;
+        else if (YouTubeOverlay.IsVisible)
             ShowYouTubeStatus(text, error: true);
         else
             ShowListStatus(text, OnlineSource.YouTubeMusic);
@@ -277,6 +301,8 @@ public partial class MainWindow
         _previewPlaying = false;
         _previewVideo?.Hold();
         ResetPreviewBar(bar);
+        _previewVideoReady = false;
+        ShowNewSongPicture();
     }
 
     /// <summary>Al cerrar el buscador o la playlist: se libera el navegador y sigue la música que sonaba.</summary>
@@ -295,7 +321,9 @@ public partial class MainWindow
         if (_previewVideo is not { } video)
             return;
         _previewVideo = null;
-        PreviewVideoHost.Child = null;
+        if (_previewVideoHost is { } host)
+            host.Child = null;
+        _previewVideoHost = null;
         video.Dispose();
     }
 }

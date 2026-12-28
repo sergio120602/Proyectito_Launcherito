@@ -28,6 +28,7 @@ import io.github.sergio120602.launcherito.player.PlaybackService
 import io.github.sergio120602.launcherito.ui.Dialogs
 import io.github.sergio120602.launcherito.ui.LauncheritoTheme
 import io.github.sergio120602.launcherito.ui.LauncheritoViewModel
+import io.github.sergio120602.launcherito.ui.NewSongPanel
 import io.github.sergio120602.launcherito.ui.PlayerScreen
 import io.github.sergio120602.launcherito.ui.PlaylistDialogs
 import io.github.sergio120602.launcherito.ui.StartScreen
@@ -91,13 +92,14 @@ private fun LauncheritoScreen(vm: LauncheritoViewModel, onLoadFiles: () -> Unit)
         if (video != null && vm.videoHost == VideoHost.Hidden) {
             key(video) { VideoSurface(video, visible = false, modifier = Modifier.size(400.dp, 225.dp)) }
         }
-        // Y otro igual para la canción que se está probando en el buscador de YouTube.
-        vm.previewVideo?.let { preview ->
+        // Y otro igual para la canción que se está probando (si no se ve en el panel de una canción nueva).
+        if (!(vm.newSong != null && vm.newSongOriginal)) vm.previewVideo?.let { preview ->
             key(preview) { VideoSurface(preview, visible = false, modifier = Modifier.size(400.dp, 225.dp)) }
         }
         Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
             if (vm.playerVisible) PlayerScreen(vm, onLoadFiles) else StartScreen(vm, onLoadFiles)
         }
+        vm.newSong?.let { NewSongPanel(vm, it) }
         Dialogs(vm)
         PlaylistDialogs(vm)
     }

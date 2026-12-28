@@ -48,6 +48,9 @@ class MusicCatalog(context: Context) {
         loadCache()
     }
 
+    /** Id del género de una canción ya consultada alguna vez, sin preguntar a Deezer; null si no se sabe. */
+    fun knownGenre(artist: String, title: String): Long? = tracks["${normalize(artist)}|${normalize(title)}"]?.let { albums[it] }
+
     /** Busca la canción en Deezer y devuelve el género de su álbum, o null si no se encuentra. */
     @Throws(CatalogUnavailableException::class)
     suspend fun getGenre(artist: String, title: String): GenreInfo? {

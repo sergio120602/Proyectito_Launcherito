@@ -3,8 +3,8 @@ package io.github.sergio120602.launcherito.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.VectorConverter
@@ -295,7 +295,9 @@ fun MosaicView(vm: LauncheritoViewModel, modifier: Modifier = Modifier, model: M
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         val width = constraints.maxWidth.toFloat()
-        val viewport = constraints.maxHeight.toFloat()
+        // Las recomendadas ocupan siempre su franja de abajo: el mosaico termina donde empiezan.
+        var recommendHeight by remember { mutableIntStateOf(0) }
+        val viewport = max(1f, constraints.maxHeight.toFloat() - recommendHeight)
         val gap = with(density) { Gap.toPx() }
         // En un móvil las portadas son más pequeñas que en el PC (190 px): caben 3 por fila (2 con la
         // letra grande, para que se lean los títulos).
@@ -319,7 +321,7 @@ fun MosaicView(vm: LauncheritoViewModel, modifier: Modifier = Modifier, model: M
 
         // La barra de abajo sale cuando los controles de la portada que suena (en su franja de abajo)
         // se han perdido de vista al desplazarse, para pausar o cambiar de canción sin ir a buscarla.
-        // Va encima del mosaico, sin cambiar su alto: al volver la portada, sus controles están justo
+        // Va encima del mosaico (y debajo de las recomendadas, que suben), sin cambiar su alto: al volver la portada, sus controles están justo
         // debajo de la barra y no hay saltos.
         val controlsLost = model.bottomBar && activeSlot != null && run {
             val band = min(activeSlot.height / 2, with(density) { 150.dp.toPx() })
@@ -355,7 +357,7 @@ fun MosaicView(vm: LauncheritoViewModel, modifier: Modifier = Modifier, model: M
             }
         }
 
-        Box(Modifier.fillMaxSize().verticalScroll(scroll, enabled = editor.resized == null)) {
+        Box(Modifier.fillMaxSize().padding(bottom = with(density) { recommendHeight.toDp() }).verticalScroll(scroll, enabled = editor.resized == null)) {
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -404,13 +406,15 @@ fun MosaicView(vm: LauncheritoViewModel, modifier: Modifier = Modifier, model: M
             }
         }
 
-        if (model.bottomBar) AnimatedVisibility(
-            visible = controlsLost,
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter),
-        ) {
-            BottomBar(vm, Modifier.onSizeChanged { barHeight = it.height }, onGoToSong = goToSong)
+        if (model.bottomBar) Column(Modifier.align(Alignment.BottomCenter).background(Color.Black)) {
+            RecommendationStrip(vm, Modifier.onSizeChanged { recommendHeight = it.height })
+            AnimatedVisibility(
+                visible = controlsLost,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                BottomBar(vm, Modifier.onSizeChanged { barHeight = it.height }, onGoToSong = goToSong)
+            }
         }
     }
 }

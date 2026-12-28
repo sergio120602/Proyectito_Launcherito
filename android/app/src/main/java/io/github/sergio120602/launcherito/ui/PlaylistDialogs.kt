@@ -399,7 +399,7 @@ private fun YouTubePageBar(vm: LauncheritoViewModel, page: LauncheritoViewModel.
 }
 
 @Composable
-private fun TabChip(text: String, active: Boolean, onClick: () -> Unit) {
+fun TabChip(text: String, active: Boolean, onClick: () -> Unit) {
     Text(
         text, fontSize = 14.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1,
         color = if (active) Color.White else Muted,
@@ -424,8 +424,6 @@ fun OnlineSongRow(
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
-    val mp3 = vm.ownedMp3(track)
-    val saved = vm.isSaved(track.key)
     val active = vm.previewKey == track.key
     Column(Modifier.fillMaxWidth().background(if (active) Color(0xFF1E1E1E) else Color.Transparent)) {
         Row(
@@ -454,39 +452,51 @@ fun OnlineSongRow(
                     tint = if (active) Accent else Color.White, modifier = Modifier.size(28.dp),
                 )
             }
-            Button(
-                onClick = { vm.saveTrack(track) },
-                enabled = mp3 == null && !saved,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = YouTubeRed, contentColor = Color.White,
-                    disabledContainerColor = Color(0xFF2A2A2A), disabledContentColor = Muted,
-                ),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    when {
-                        mp3 != null -> "En .mp3"
-                        saved -> "Guardada"
-                        else -> "Guardar"
-                    },
-                    fontSize = 12.sp, maxLines = 1,
-                )
-            }
+            SaveButton(vm, track)
         }
-        if (active) {
-            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                val ready = vm.previewDuration > 0
-                Text(if (ready) formatTime(vm.previewTime) else "…", color = Muted, fontSize = 11.sp)
-                Slider(
-                    value = vm.previewTime.coerceIn(0f, vm.previewDuration.coerceAtLeast(1f)),
-                    onValueChange = { vm.seekPreview(it, finished = false) },
-                    onValueChangeFinished = { vm.seekPreview(vm.previewTime, finished = true) },
-                    valueRange = 0f..vm.previewDuration.coerceAtLeast(1f), enabled = ready,
-                    modifier = Modifier.weight(1f).height(32.dp).padding(horizontal = 8.dp),
-                )
-                Text(if (ready) formatTime(vm.previewDuration) else "", color = Muted, fontSize = 11.sp)
-            }
-        }
+        if (active) PreviewSeekBar(vm, Modifier.padding(horizontal = 12.dp))
+    }
+}
+
+/** «Guardar» en rojo, o apagado si ya está en «Tus canciones» o se tiene en .mp3. */
+@Composable
+fun SaveButton(vm: LauncheritoViewModel, track: OnlineTrack) {
+    val mp3 = vm.ownedMp3(track)
+    val saved = vm.isSaved(track.key)
+    Button(
+        onClick = { vm.saveTrack(track) },
+        enabled = mp3 == null && !saved,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = YouTubeRed, contentColor = Color.White,
+            disabledContainerColor = Color(0xFF2A2A2A), disabledContentColor = Muted,
+        ),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Text(
+            when {
+                mp3 != null -> "En .mp3"
+                saved -> "Guardada"
+                else -> "Guardar"
+            },
+            fontSize = 12.sp, maxLines = 1,
+        )
+    }
+}
+
+/** La barra y los tiempos de la canción que se está probando. */
+@Composable
+fun PreviewSeekBar(vm: LauncheritoViewModel, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        val ready = vm.previewDuration > 0
+        Text(if (ready) formatTime(vm.previewTime) else "…", color = Muted, fontSize = 11.sp)
+        Slider(
+            value = vm.previewTime.coerceIn(0f, vm.previewDuration.coerceAtLeast(1f)),
+            onValueChange = { vm.seekPreview(it, finished = false) },
+            onValueChangeFinished = { vm.seekPreview(vm.previewTime, finished = true) },
+            valueRange = 0f..vm.previewDuration.coerceAtLeast(1f), enabled = ready,
+            modifier = Modifier.weight(1f).height(32.dp).padding(horizontal = 8.dp),
+        )
+        Text(if (ready) formatTime(vm.previewDuration) else "", color = Muted, fontSize = 11.sp)
     }
 }
 
