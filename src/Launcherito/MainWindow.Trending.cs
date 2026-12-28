@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -11,7 +12,9 @@ namespace Launcherito;
 /// Pestaña «Del momento»: las playlists más escuchadas de Spotify (<see cref="TrendingPlaylists"/>).
 /// Se ven como tarjetas con su portada; al abrir una salen sus canciones por puesto, y al pulsar una
 /// (o «Reproducir») suena la playlist: los datos son de Spotify y la música, el vídeo de YouTube de
-/// cada canción, que se ve en la vista original como el de cualquier otra canción de Spotify.
+/// cada canción, que se ve en la vista original como el de cualquier otra canción de Spotify. Cada
+/// canción lleva la portada de su álbum y, como en el buscador, el pequeño reproductor para probarla y
+/// el botón «Guardar».
 /// </summary>
 public partial class MainWindow
 {
@@ -105,6 +108,16 @@ public partial class MainWindow
     {
         TrendingInfo.Visibility = Visibility.Collapsed;
         TrendingActions.Visibility = Visibility.Collapsed;
+        StopTrendingCovers();
+    }
+
+    /// <summary>Se deja de ver la playlist: no se leen más portadas y se sueltan las leídas.</summary>
+    private void StopTrendingCovers()
+    {
+        _trendingCoverVersion++;
+        _trendingRows.Clear();
+        _trendingCovers.Clear();
+        _trendingCoversOf = null;
     }
 
     private TrendingList? OpenTrending => _openCategory is { } id ? _trending.Get(id) : null;
@@ -120,6 +133,7 @@ public partial class MainWindow
             return;
         }
         _openCategory = null;
+        StopTrendingCovers();
 
         TrendingActions.Visibility = Visibility.Collapsed;
         CategoryHeader.Visibility = Visibility.Collapsed;
@@ -211,16 +225,144 @@ public partial class MainWindow
         CategoryHeaderPictureHost.Child = GetTrendingCard(list).CreateThumbnail(72);
 
         SongListPanel.Children.Clear();
-        for (int i = 0; i < list.Tracks.Count; i++)
+        _trendingRows.Clear();
+        int version = ++_trendingCoverVersion;
+        if (_trendingCoversOf != list.Id)
         {
-            var song = list.Tracks[i];
-            string key = PlayKey(song);
-            var row = CreateSongRow(key, $"{i + 1}.  {song.Title}", song.Artist);
-            row.Click -= SongRow_Click;
-            row.Click += (_, _) => PlayFromTrending(list, key);
-            SongListPanel.Children.Add(row);
+            _trendingCoversOf = list.Id;
+            _trendingCovers.Clear();
+        }
+        var previewing = YouTubeOverlay.IsVisible ? null : _preview;
+        for (int i = 0; i < list.Tracks.Count; i++)
+            SongListPanel.Children.Add(CreateTrendingRow(list, list.Tracks[i], i + 1));
+        // Si la que se probaba ya no está en la playlist (se ha renovado), se para.
+        if (previewing is not null && _preview == previewing)
+            ClosePreview();
+
+        // Las portadas, cuando la lista ya está colocada (así se sabe qué filas se ven).
+        Dispatcher.BeginInvoke(() =>
+        {
+            for (int i = 0; i < PickCoverWorkers; i++)
+                _ = LoadTrendingCoversAsync(version);
+        }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>Fila de una playlist del momento que aún espera su portada.</summary>
+    private sealed record TrendingRow(string Key, FrameworkElement Row, Border Cover);
+
+    private readonly List<TrendingRow> _trendingRows = new();
+    private readonly Dictionary<string, ImageSource> _trendingCovers = new();   // las ya leídas de la playlist abierta
+    private string? _trendingCoversOf;
+    private int _trendingCoverVersion;   // invalida la carga anterior al redibujar
+
+    /// <summary>
+    /// Fila de una canción: puesto, portada de su álbum, título y artista (al pulsarlos suena la
+    /// playlist desde ella), el pequeño reproductor para probarla y «Guardar».
+    /// </summary>
+    private Grid CreateTrendingRow(TrendingList list, SavedSong song, int position)
+    {
+        string key = PlayKey(song);
+        var track = song.ToTrack();
+        bool playing = string.Equals(key, _playlist.Current, StringComparison.OrdinalIgnoreCase);
+
+        var number = new TextBlock
+        {
+            Text = playing ? "\uE767" : position.ToString(),   // altavoz en la que suena
+            Foreground = (Brush)FindResource(playing ? "Accent" : "Muted"),
+            FontSize = 13,
+            Width = 30,
+            TextAlignment = TextAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        if (playing)
+            number.FontFamily = IconFont;
+        var cover = CreatePickCover();
+        cover.Width = cover.Height = YouTubeThumbSize;
+        cover.Margin = new Thickness(4, 4, 0, 4);
+        if (_trendingCovers.TryGetValue(song.Key, out var known))
+            SetTrendingCover(cover, known);
+        var texts = CreateYouTubeTexts(song.Title, song.Artist);
+        if (playing)
+            ((TextBlock)texts.Children[0]).Foreground = (Brush)FindResource("Accent");
+
+        var content = new Grid();
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(cover, 1);
+        Grid.SetColumn(texts, 2);
+        content.Children.Add(number);
+        content.Children.Add(cover);
+        content.Children.Add(texts);
+        var play = new Button
+        {
+            Style = (Style)FindResource("SongRowButton"),
+            Padding = new Thickness(0),
+            Content = content,
+            Tag = key,
+        };
+        AutomationProperties.SetName(play, $"{position}. {song.Title}");
+        play.Click += (_, _) => PlayFromTrending(list, key);
+        AttachSongMenu(play, key);
+
+        var preview = CreatePreviewBar(track);
+        preview.Margin = new Thickness(10, 0, 0, 0);
+        var save = CreateSaveButton(track);
+        var row = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(preview, 1);
+        Grid.SetColumn(save, 2);
+        row.Children.Add(play);
+        row.Children.Add(preview);
+        row.Children.Add(save);
+
+        if (known is null)
+            _trendingRows.Add(new TrendingRow(song.Key, row, cover));
+        return row;
+    }
+
+    private static void SetTrendingCover(Border cover, ImageSource image)
+    {
+        cover.Child = null;
+        cover.Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
+    }
+
+    /// <summary>
+    /// Va leyendo portadas (de la caché o de Spotify) fuera del hilo de la interfaz: primero las de las
+    /// filas que se ven, también después de desplazarse. Se para al salir de la playlist.
+    /// </summary>
+    private async Task LoadTrendingCoversAsync(int version)
+    {
+        while (version == _trendingCoverVersion && NextTrendingRow() is { } row)
+        {
+            _trendingRows.Remove(row);
+            ImageSource? cover;
+            try
+            {
+                cover = await Task.Run(() => SongInfo.Read(row.Key, YouTubeThumbSize * 2).Cover);
+            }
+            catch (Exception)
+            {
+                continue;   // sin portada: se queda el icono
+            }
+            if (cover is null)
+                continue;
+            if (_trendingCoversOf is not null && OpenTrending?.Id == _trendingCoversOf)
+                _trendingCovers[row.Key] = cover;
+            SetTrendingCover(row.Cover, cover);
         }
     }
+
+    private TrendingRow? NextTrendingRow() =>
+        _trendingRows.FirstOrDefault(row =>
+        {
+            if (!row.Row.IsVisible)
+                return false;
+            double top = row.Row.TranslatePoint(new Point(0, 0), CategoryScroll).Y;
+            return top + row.Row.ActualHeight >= 0 && top <= CategoryScroll.ViewportHeight;
+        }) ?? _trendingRows.FirstOrDefault();
 
     // ─────────────────────────────── Escucharlas ───────────────────────────────
 
@@ -306,6 +448,7 @@ public partial class MainWindow
         var saved = _userLists.Create(name);
         _userLists.Add(saved.Id, keys);
         UpdateLibraryButtons();
+        RefreshTrending();   // sus canciones ya salen como guardadas
         ShowPlaylistStatus($"Guardada en tus playlists como «{name}»");
     }
 

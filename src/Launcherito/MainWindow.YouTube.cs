@@ -82,6 +82,7 @@ public partial class MainWindow
     private void OpenYouTubeSearch(string? query)
     {
         SearchPopup.IsOpen = false;
+        ClosePreview();   // si se estaba probando una del momento
         YouTubeOverlay.Visibility = Visibility.Visible;
         MoveYouTubeHelp(true);
         if (!string.IsNullOrWhiteSpace(query))
@@ -422,6 +423,21 @@ public partial class MainWindow
 
         var texts = CreateYouTubeTexts(track.Title, track.Artists);
         var preview = CreatePreviewBar(track);
+        var save = CreateSaveButton(track, () => ShowYouTubeStatus($"«{track.Title}» se ha guardado en «Tus canciones»"));
+
+        Grid.SetColumn(texts, 1);
+        Grid.SetColumn(preview, 2);
+        Grid.SetColumn(save, 3);
+        row.Children.Add(CreateYouTubeThumb(YouTubeMusicLibrary.ThumbnailUrl(track), round: false));
+        row.Children.Add(texts);
+        row.Children.Add(preview);
+        row.Children.Add(save);
+        return row;
+    }
+
+    /// <summary>«Guardar», al lado del pequeño reproductor (en el buscador y en las playlists del momento).</summary>
+    private Button CreateSaveButton(OnlineTrack track, Action? saved = null)
+    {
         var save = new Button
         {
             Style = (Style)FindResource("ColorPillButton"),
@@ -435,18 +451,11 @@ public partial class MainWindow
         UpdateYouTubeSaveButton(save, track);
         save.Click += (_, _) =>
         {
-            SaveFromYouTube(track);
+            SaveTrack(track);
             UpdateYouTubeSaveButton(save, track);
+            saved?.Invoke();
         };
-
-        Grid.SetColumn(texts, 1);
-        Grid.SetColumn(preview, 2);
-        Grid.SetColumn(save, 3);
-        row.Children.Add(CreateYouTubeThumb(YouTubeMusicLibrary.ThumbnailUrl(track), round: false));
-        row.Children.Add(texts);
-        row.Children.Add(preview);
-        row.Children.Add(save);
-        return row;
+        return save;
     }
 
     /// <summary>Fila de un álbum o de un artista: al pulsarla se ven sus canciones.</summary>
@@ -506,7 +515,7 @@ public partial class MainWindow
         _localSongs.TryGetValue(OnlineSongs.MatchKey(track.Artists, track.Title), out var path) ? path : null;
 
     /// <summary>Guarda la canción en «Tus canciones» y la pone en el mosaico, sin ponerla a sonar.</summary>
-    private void SaveFromYouTube(OnlineTrack track)
+    private void SaveTrack(OnlineTrack track)
     {
         string key = track.Key;
         OnlineSongs.Register(track);
@@ -516,7 +525,6 @@ public partial class MainWindow
             AddToPlaylist([key]);
         UpdateLibraryButtons();
 
-        ShowListStatus($"YouTube: +1 canción  ·  «{track.Title}»", OnlineSource.YouTubeMusic);
-        ShowYouTubeStatus($"«{track.Title}» se ha guardado en «Tus canciones»");
+        ShowListStatus($"«{track.Title}» se ha guardado en «Tus canciones»", track.Source);
     }
 }

@@ -559,6 +559,7 @@ public partial class MainWindow : Window
 
     private void PlaySong(string path)
     {
+        YieldPreview();
         Stop();
         _ = ShowMetadataAsync(path);
         UpdatePosition();
@@ -952,6 +953,7 @@ public partial class MainWindow : Window
     private void HomeButton_Click(object sender, RoutedEventArgs e)
     {
         SetEditing(false);
+        ClosePreview();
         SearchPopup.IsOpen = false;
         PlayerPanel.Visibility = Visibility.Collapsed;
         StartPanel.Visibility = Visibility.Visible;
@@ -1135,6 +1137,7 @@ public partial class MainWindow : Window
     {
         if (section != Section.Playlists)
             ClearListMosaic();   // las portadas de la playlist abierta solo se ven en su pestaña
+        ClosePreview();   // si se estaba probando una del momento
         _section = section;
         _openCategory = null;
         // Las fotos de las tarjetas que dejan de verse se sueltan; se recargan al volver a su pestaña.
@@ -1409,6 +1412,7 @@ public partial class MainWindow : Window
 
     private void CategoryBack_Click(object sender, RoutedEventArgs e)
     {
+        ClosePreview();   // si se estaba probando una del momento
         _openCategory = null;
         RefreshCategories();
     }
@@ -1708,6 +1712,7 @@ public partial class MainWindow : Window
 
     private void Play()
     {
+        YieldPreview();   // no suenan dos cosas a la vez
         if (_audioFromVideo)
             _songVideo?.Play();
         else

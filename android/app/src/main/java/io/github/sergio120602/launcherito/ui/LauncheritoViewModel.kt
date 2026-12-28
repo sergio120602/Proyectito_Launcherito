@@ -585,6 +585,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun playSong(key: String) {
+        yieldPreview()
         stop()
         currentKey = key
         showMetadata(key)
@@ -637,7 +638,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     fun togglePlay() = if (isPlaying) pause() else play()
 
     private fun play() {
-        pausePreview()   // desde la notificación se puede seguir con la música mientras se prueba una canción
+        yieldPreview()   // no suenan dos cosas a la vez (también al darle desde la notificación)
         if (audioFromVideo) songVideo?.play() else player.play()
         isPlaying = true
     }
@@ -958,6 +959,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Vuelve al menú principal sin parar la música; desde allí se vuelve con «Volver al reproductor». */
     fun goHome() {
+        closePreview()
         editMosaic(false)
         playlistEditing = false
         searchQuery = ""
@@ -1053,6 +1055,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     // ─────────────────────── Pestañas: artistas y géneros ───────────────────────
 
     fun showSection(section: Section) {
+        closePreview()   // si se estaba probando una del momento
         this.section = section
         openCategory = null
         searchQuery = ""
@@ -1063,6 +1066,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Abre un artista, un género, una playlist o una playlist del momento (null: vuelve a las tarjetas). */
     fun openCategory(name: String?) {
+        closePreview()   // si se estaba probando una del momento
         openCategory = name
         playlistEditing = false
         if (section == Section.Trending) name?.let { trending[it] }?.let(::registerTrending)
@@ -1640,6 +1644,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     /** Abre el panel; con texto, busca (o lee el enlace) al momento. */
     fun openYouTube(query: String? = null) {
         searchQuery = ""
+        closePreview()   // si se estaba probando una del momento
         youTubeOpen = true
         if (!query.isNullOrBlank()) {
             youTubeQuery = query.trim()
@@ -1789,23 +1794,24 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Guarda la canción en «Tus canciones» y la pone en el mosaico, sin ponerla a sonar. */
-    fun saveFromYouTube(track: OnlineTrack) {
+    fun saveTrack(track: OnlineTrack) {
         val key = track.key
         OnlineSongs.register(track)
         library.add(listOf(SavedSong.fromTrack(track)))
         updateLibraryButtons()
         // Con el mosaico vacío no se carga: empezaría a sonar sola. Queda en «Tus canciones».
         if (playlist.count > 0 && key !in tileByKey) addToPlaylist(listOf(key))
-        showStatus("YouTube: +1 canción  ·  «${track.title}»", OnlineSource.YouTubeMusic)
-        showYouTubeStatus("«${track.title}» se ha guardado en «Tus canciones»")
+        val text = "«${track.title}» se ha guardado en «Tus canciones»"
+        showStatus(text, track.source)
+        if (youTubeOpen) showYouTubeStatus(text)
     }
 
-    // ───────────────────── Probar una canción del buscador ─────────────────────
+    // ─────────────── Probar una canción del buscador o del momento ───────────────
     // Usa su propio vídeo oculto: no toca la lista de reproducción ni «Tus canciones». Mientras tanto
-    // la música que sonaba se queda en pausa, y vuelve al cerrar el buscador.
+    // la música que sonaba se queda en pausa, y vuelve al cerrar el buscador o la playlist.
 
-    /** Id del vídeo de la fila que se está probando. */
-    var previewId by mutableStateOf<String?>(null)
+    /** Clave de la canción que se está probando. */
+    var previewKey by mutableStateOf<String?>(null)
         private set
     var previewPlaying by mutableStateOf(false)
         private set
@@ -1817,12 +1823,12 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     /** Se reutiliza de una fila a otra; se libera al cerrar el buscador. */
     var previewVideo by mutableStateOf<YouTubeVideo?>(null)
         private set
-    private var previewAlternatives = false   // su vídeo no se deja ver fuera de YouTube: se prueban otros
+    private var previewAlternatives = false   // ya se han buscado otros vídeos de la canción
     private var previewSeeking = false
     private var resumeAfterPreview = false    // sonaba música antes de probar
 
     fun togglePreview(track: OnlineTrack) {
-        if (previewId != track.id) {
+        if (previewKey != track.key) {
             startPreview(track)
             return
         }
@@ -1858,26 +1864,51 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun startPreview(track: OnlineTrack) {
         pauseForPreview()
-        previewAlternatives = false
         previewSeeking = false
         previewTime = 0f
         previewDuration = 0f
-        previewVideo?.let { current ->
-            current.hold()   // la anterior no vuelve a sonar mientras se carga esta
-            current.play()
-            current.load(listOf(track.id), 0.0)
-        }
+        previewVideo?.hold()   // la anterior no vuelve a sonar mientras se busca y se carga esta
+        previewVideo?.play()
         previewTrack = track
-        previewId = track.id
+        previewKey = track.key
         previewPlaying = true
-        if (previewVideo == null) {
-            try {
-                previewVideo = createPreviewVideo().also { it.start(listOf(track.id), 0.0) }
-            } catch (_: Exception) {
-                stopPreview()   // el móvil no tiene WebView
-                showYouTubeStatus("Para escuchar las canciones hace falta «Android System WebView».", error = true)
+        // Las de YouTube Music traen su vídeo; el de las de Spotify hay que buscarlo.
+        val own = YouTubeMusicLibrary.videoId(track.key)
+        previewAlternatives = own == null   // ya vienen varios: no hay más que buscar
+        viewModelScope.launch {
+            val ids = if (own != null) listOf(own) else YouTubeLinks.findVideos(track.key, track.mainArtist, track.title)
+            if (previewKey != track.key) return@launch   // mientras tanto se ha probado otra o se ha cerrado
+            val current = previewVideo
+            when {
+                ids.isEmpty() -> previewFailed(track)
+                current != null -> current.load(ids, 0.0)
+                else -> try {
+                    val video = createPreviewVideo()
+                    previewVideo = video
+                    video.start(ids, 0.0)
+                    if (!previewPlaying) video.pause()   // se ha pausado mientras se buscaba
+                } catch (_: Exception) {
+                    stopPreview()   // el móvil no tiene WebView
+                    showPreviewError("Para escuchar las canciones hace falta «Android System WebView».")
+                }
             }
         }
+    }
+
+    private fun previewFailed(track: OnlineTrack) {
+        stopPreview()
+        showPreviewError("«${track.title}» no se puede escuchar aquí")
+    }
+
+    /** En el buscador o, si se está probando una del momento, en el aviso de siempre. */
+    private fun showPreviewError(text: String) {
+        if (youTubeOpen) showYouTubeStatus(text, error = true) else showStatus(text, OnlineSource.YouTubeMusic)
+    }
+
+    /** Se pone música en el reproductor: la prueba se calla y ya no hay nada que reanudar. */
+    private fun yieldPreview() {
+        resumeAfterPreview = false
+        stopPreview()
     }
 
     private var previewTrack: OnlineTrack? = null
@@ -1885,7 +1916,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     private fun createPreviewVideo(): YouTubeVideo {
         val video = YouTubeVideo(context)
         video.onProgress = { time, total ->
-            if (previewVideo === video && previewId != null && total > 0) {
+            if (previewVideo === video && previewKey != null && total > 0) {
                 previewDuration = total.toFloat()
                 if (!previewSeeking) previewTime = time.toFloat()
             }
@@ -1905,35 +1936,33 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         previewAlternatives = true
         viewModelScope.launch {
             val others = if (first) YouTubeLinks.findVideos(track.key, track.mainArtist, track.title).filter { it != track.id } else emptyList()
-            if (previewVideo !== video || previewId != track.id) return@launch   // mientras tanto se ha probado otra o se ha cerrado
+            if (previewVideo !== video || previewKey != track.key) return@launch   // mientras tanto se ha probado otra o se ha cerrado
             if (others.isNotEmpty()) {
                 video.load(others, 0.0)
             } else {
-                stopPreview()
-                showYouTubeStatus(
-                    "«${track.title}» no se puede escuchar aquí: su autor no deja verla fuera de YouTube o no hay conexión.", error = true,
-                )
+                previewFailed(track)
             }
         }
     }
 
-    /** Para la prueba y deja su fila como estaba. La música no vuelve hasta cerrar el buscador. */
+    /** Para la prueba y deja su fila como estaba. La música no vuelve hasta cerrar el buscador o la playlist. */
     private fun stopPreview() {
-        if (previewId == null) return
-        previewId = null
+        if (previewKey == null) return
+        previewKey = null
         previewTrack = null
         previewPlaying = false
         previewVideo?.hold()
     }
 
-    /** Al cerrar el buscador: se libera el navegador y sigue la música que sonaba. */
+    /** Al cerrar el buscador o la playlist: se libera el navegador y sigue la música que sonaba. */
     private fun closePreview() {
+        val resume = resumeAfterPreview
+        resumeAfterPreview = false
         stopPreview()
         val video = previewVideo
         previewVideo = null
         video?.dispose()
-        if (resumeAfterPreview && !isPlaying) play()
-        resumeAfterPreview = false
+        if (resume && !isPlaying) play()
     }
 
     // ─────────────────────────────── Del momento ───────────────────────────────

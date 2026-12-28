@@ -34,6 +34,8 @@ public static class YouTubeLinks
             string html = await Http.GetStringAsync(SearchUrl(artist, title));
             var found = VideoPattern.Matches(html).Select(m => m.Groups["id"].Value);
             var ids = (own is null ? found : found.Prepend(own)).Distinct().Take(MaxVideos).ToList();
+            if (ids.Count == 0)
+                ids = await FindInYouTubeMusicAsync(artist, title);
             if (ids.Count > 0)
                 Videos[key] = ids;
             return ids;
@@ -43,6 +45,26 @@ public static class YouTubeLinks
             // Sin conexión o YouTube no responde. La de YouTube Music aún tiene su vídeo (no se
             // recuerda, para volver a buscar alternativas la próxima vez).
             return own is null ? [] : [own];
+        }
+    }
+
+    /// <summary>
+    /// La web de YouTube no da ningún resultado con algunas palabras («Megan Foxxx», «Sexo…»), pero
+    /// YouTube Music sí tiene la canción. Solo valen las que se llaman parecido.
+    /// </summary>
+    private static async Task<List<string>> FindInYouTubeMusicAsync(string artist, string title)
+    {
+        try
+        {
+            string name = MusicCatalog.CleanTitle(title);
+            string query = artist == SongInfo.UnknownArtist ? name : $"{artist} {name}";
+            var found = await YouTubeMusicLibrary.SearchAsync(query, YouTubeSearchKind.Songs);
+            return found.Tracks.Where(track => SimilarText.Score(name, track.Title) >= 0.7)
+                               .Select(track => track.Id).Take(MaxVideos).ToList();
+        }
+        catch (ListImportException)
+        {
+            return [];
         }
     }
 

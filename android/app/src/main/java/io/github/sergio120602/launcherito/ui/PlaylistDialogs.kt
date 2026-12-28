@@ -1,7 +1,9 @@
 package io.github.sergio120602.launcherito.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import io.github.sergio120602.launcherito.data.YouTubeSearchKind
 import io.github.sergio120602.launcherito.data.YouTubeCollection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -72,6 +74,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -372,7 +375,7 @@ private fun YouTubeDialog(vm: LauncheritoViewModel) {
                         val state = if (page.isArtist && page.showAlbums) rememberLazyListState() else page.scroll
                         LazyColumn(Modifier.weight(1f), state = state) {
                             // En una búsqueda solo hay una de las dos cosas; en un artista se elige con sus pestañas.
-                            if (!page.isArtist || !page.showAlbums) items(page.found.tracks, key = { it.id }) { YouTubeRow(vm, it) }
+                            if (!page.isArtist || !page.showAlbums) items(page.found.tracks, key = { it.id }) { OnlineSongRow(vm, it, YouTubeMusicLibrary.thumbnailUrl(it)) }
                             if (!page.isArtist || page.showAlbums) items(page.found.collections, key = { it.id }) { YouTubeCollectionRow(vm, it) }
                         }
                     }
@@ -406,35 +409,53 @@ private fun TabChip(text: String, active: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * Una canción: imagen, título y artista, ▶ para probarla y «Guardar». Mientras se prueba, debajo sale
- * su barra (en el móvil no cabe al lado).
+ * Una canción del buscador o de una playlist del momento: imagen, título y artista, ▶ para probarla y
+ * «Guardar». Mientras se prueba, debajo sale su barra (en el móvil no cabe al lado). Con [position]
+ * lleva su puesto delante, y [onClick] y [onLongClick] son los de la fila.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun YouTubeRow(vm: LauncheritoViewModel, track: OnlineTrack) {
+fun OnlineSongRow(
+    vm: LauncheritoViewModel,
+    track: OnlineTrack,
+    cover: Any?,
+    position: Int? = null,
+    playing: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+) {
     val mp3 = vm.ownedMp3(track)
     val saved = vm.isSaved(track.key)
-    val active = vm.previewId == track.id
+    val active = vm.previewKey == track.key
     Column(Modifier.fillMaxWidth().background(if (active) Color(0xFF1E1E1E) else Color.Transparent)) {
-        Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            SmallCover(YouTubeMusicLibrary.thumbnailUrl(track), 46.dp)
+        Row(
+            (if (onClick != null) Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick) else Modifier)
+                .padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (position != null) {
+                Text("$position", color = if (playing) Accent else Muted, fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 1, softWrap = false, modifier = Modifier.width(24.dp))
+                Spacer(Modifier.width(4.dp))
+            }
+            SmallCover(cover, 46.dp)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(track.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.title, color = if (playing) Accent else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     (if (track.durationMs > 0) "${formatTime(track.durationMs / 1000f)}  ·  " else "") + track.artists,
                     color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            val playing = active && vm.previewPlaying
+            val previewing = active && vm.previewPlaying
             IconButton(onClick = { vm.togglePreview(track) }) {
                 Icon(
-                    if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (playing) "Pausar ${track.title}" else "Escuchar ${track.title} sin guardarla",
+                    if (previewing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (previewing) "Pausar ${track.title}" else "Escuchar ${track.title} sin guardarla",
                     tint = if (active) Accent else Color.White, modifier = Modifier.size(28.dp),
                 )
             }
             Button(
-                onClick = { vm.saveFromYouTube(track) },
+                onClick = { vm.saveTrack(track) },
                 enabled = mp3 == null && !saved,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = YouTubeRed, contentColor = Color.White,

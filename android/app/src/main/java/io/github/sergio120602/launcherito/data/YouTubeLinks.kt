@@ -42,6 +42,7 @@ object YouTubeLinks {
             }
             val found = videoPattern.findAll(html).map { it.groups["id"]!!.value }
             val ids = (if (own == null) found else sequenceOf(own) + found).distinct().take(MAX_VIDEOS).toList()
+                .ifEmpty { findInYouTubeMusic(artist, title) }
             if (ids.isNotEmpty()) videos[key] = ids
             ids
         } catch (_: IOException) {
@@ -49,6 +50,19 @@ object YouTubeLinks {
             // recuerda, para volver a buscar alternativas la próxima vez).
             listOfNotNull(own)
         }
+    }
+
+    /**
+     * La web de YouTube no da ningún resultado con algunas palabras («Megan Foxxx», «Sexo…»), pero
+     * YouTube Music sí tiene la canción. Solo valen las que se llaman parecido.
+     */
+    private suspend fun findInYouTubeMusic(artist: String, title: String): List<String> = try {
+        val name = cleanTitle(title)
+        val query = if (artist == SongTags.UNKNOWN_ARTIST) name else "$artist $name"
+        YouTubeMusicLibrary.search(query, YouTubeSearchKind.Songs).tracks
+            .filter { SimilarText.score(name, it.title) >= 0.7 }.map { it.id }.take(MAX_VIDEOS)
+    } catch (_: ListImportException) {
+        emptyList()
     }
 
     /** Abre la dirección en el navegador (o en la app de YouTube, si la tiene el móvil). */

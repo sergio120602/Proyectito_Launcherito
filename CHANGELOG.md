@@ -6,6 +6,15 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ## [Sin publicar]
 
+## [1.13] - 2026-12-28
+
+### Añadido
+- **Probar y guardar canciones en «Del momento»** (Windows y Android), igual que en el buscador: cada canción lleva su pequeño reproductor y el botón **Guardar**. Probar una no cambia lo que se está escuchando: la música se pausa y sigue al salir de la playlist. Al pulsar la canción sigue sonando la playlist desde ella.
+- **Portada del álbum** a la izquierda de cada canción de «Del momento», en lugar del icono de vídeo.
+
+### Corregido
+- Algunas canciones de Spotify no sonaban («Megan Foxxx», «Sexo Nama»…) porque la búsqueda de YouTube no da ningún resultado con ciertas palabras. Ahora, cuando pasa, se buscan en YouTube Music.
+
 ## [1.12] - 2026-12-28
 
 ### Añadido

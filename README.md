@@ -6,7 +6,7 @@
 
 > Tu música, a tu manera. Un launcher de música bonito, rápido y totalmente personalizable.
 
-![Versión](https://img.shields.io/badge/versión-1.12-blueviolet)
+![Versión](https://img.shields.io/badge/versión-1.13-blueviolet)
 ![Estado](https://img.shields.io/badge/estado-en%20desarrollo-orange)
 ![Plataforma](https://img.shields.io/badge/plataforma-Windows%20%7C%20Android-blue)
 
@@ -29,7 +29,7 @@
 - **Listas de YouTube Music**: con *Añadir lista de YouTube Music* en la pantalla inicial (o *＋ Lista de YouTube Music* arriba) se pega el enlace de una lista pública o no listada, o de un álbum, y sus canciones entran en el mosaico con su portada, marcadas con un círculo rojo. No hace falta cuenta ni Premium. Cada canción **suena con su propio vídeo de YouTube**, igual que las de Spotify (mismos controles, y el vídeo se ve en la vista original); si ese vídeo no se puede ver dentro de la aplicación, se prueba con otros de la misma canción. Las que ya tienes en `.mp3` suenan enteras y no se repiten. Se leen hasta 500 canciones por lista. Valen los enlaces de `music.youtube.com` y los de `youtube.com` que llevan `list=`; los mix y las listas privadas («Me gusta», «Ver más tarde») no se pueden leer sin entrar en la cuenta. Las portadas se guardan en `%LOCALAPPDATA%\Launcherito\youtube-music`.
 - **Tus canciones**: todo lo que cargas (`.mp3` y listas de Spotify y YouTube Music) se guarda solo en `%LOCALAPPDATA%\Launcherito\canciones.json`. Al abrir el programa, el botón *Tus canciones* las vuelve a cargar todas, y *Borrar canciones* deja elegir con casillas cuáles quitar (los archivos `.mp3` del PC no se tocan).
 - **Versión para Android**: la misma aplicación en el móvil, con todo lo anterior (mosaico, vista original con el vídeo, artistas y géneros, listas de Spotify y YouTube Music, tus canciones y buscador). La música sigue sonando con la pantalla apagada, con controles en la notificación, en la pantalla de bloqueo y en los auriculares. En el modo edición las portadas se mueven manteniéndolas pulsadas. Una lista se puede compartir directamente desde la app de Spotify o de YouTube Music. Con la opción **Letra pequeña / grande** (en la pantalla inicial o en el menú ⋮) la app se ve bien tenga el móvil la letra que tenga.
-- **Del momento** (Windows y Android; en el móvil se renuevan a las 7:00 con WorkManager): las playlists más escuchadas de Spotify (Top 50, Éxitos España, Viva Latino…), renovadas cada día a las 7:00. Se escuchan con el vídeo de YouTube de cada canción, como las demás de Spotify. La renovación la hace una tarea programada de Windows; para crearla (o volver a crearla si mueves el `.exe`), en PowerShell:
+- **Del momento** (Windows y Android; en el móvil se renuevan a las 7:00 con WorkManager): las playlists más escuchadas de Spotify (Top 50, Éxitos España, Viva Latino…), renovadas cada día a las 7:00. Se escuchan con el vídeo de YouTube de cada canción, como las demás de Spotify. Cada canción lleva la portada de su álbum, un pequeño reproductor para probarla y el botón *Guardar*. La renovación la hace una tarea programada de Windows; para crearla (o volver a crearla si mueves el `.exe`), en PowerShell:
 
   ```powershell
   $exe = "C:\ruta\a\Launcherito.exe"
@@ -94,6 +94,7 @@
 | **1.11** | YouTube Music, búsqueda en YouTube, favoritos y playlists, «Del momento», barra de reproducción y botón para actualizar ✅ |
 | **1.11.1** | Android: la app ya abre (se cerraba al arrancar en la versión publicada) ✅ |
 | **1.12** | Buscador nuevo: escuchar antes de guardar, álbumes y artistas, y búsqueda aproximada ✅ |
+| **1.13** | «Del momento»: probar y guardar cada canción, con la portada de su álbum ✅ |
 | 2.0 | Menú de carga: una canción, varias o una carpeta entera |
 | 2.1 | Sistema de temas y personalización |
 | 2.2 | Visualizador y color dinámico |

@@ -8,9 +8,10 @@ using Microsoft.Web.WebView2.Core;
 namespace Launcherito;
 
 /// <summary>
-/// El pequeño reproductor que lleva cada canción en el buscador de YouTube: para escucharla antes de
-/// decidir si se guarda. Usa su propio vídeo oculto, no toca la lista de reproducción ni «Tus
-/// canciones», y mientras tanto la música que sonaba se queda en pausa (vuelve al cerrar el panel).
+/// El pequeño reproductor que lleva cada canción en el buscador de YouTube y en las playlists del
+/// momento: para escucharla antes de decidir si se guarda. Usa su propio vídeo oculto, no toca la lista
+/// de reproducción ni «Tus canciones», y mientras tanto la música que sonaba se queda en pausa (vuelve
+/// al cerrar el panel o la playlist).
 /// </summary>
 public partial class MainWindow
 {
@@ -22,9 +23,9 @@ public partial class MainWindow
     private PreviewBar? _preview;          // la fila que se está probando
     private bool _previewPlaying;
     private bool _previewUpdating;         // la barra la mueve el vídeo, no el usuario
-    private bool _previewAlternatives;     // su vídeo no se deja ver fuera de YouTube: se prueban otros
+    private bool _previewAlternatives;     // ya se han buscado otros vídeos de la canción
     private bool _resumeAfterPreview;      // sonaba música antes de probar
-    private YouTubeVideo? _previewVideo;   // se reutiliza de una fila a otra; se libera al cerrar el panel
+    private YouTubeVideo? _previewVideo;   // se reutiliza de una fila a otra; se libera al cerrar
 
     /// <summary>▶, barra y tiempo, en una píldora.</summary>
     private Border CreatePreviewBar(OnlineTrack track)
@@ -59,6 +60,15 @@ public partial class MainWindow
 
         var bar = new PreviewBar(track, button, slider, time);
         ResetPreviewBar(bar);
+        // Si la lista se ha redibujado mientras se probaba esta canción, sigue en su fila nueva.
+        if (IsPreviewing(track))
+        {
+            var previous = _preview!;
+            _preview = bar;
+            ActivatePreviewBar(bar);
+            SetPreviewTime(bar, previous.Slider.Value, previous.Slider.Maximum);
+            bar.Time.Text = previous.Time.Text;
+        }
         button.Click += (_, _) => TogglePreview(bar);
         slider.ValueChanged += (_, e) =>
         {
@@ -82,6 +92,15 @@ public partial class MainWindow
         bar.Slider.IsEnabled = false;
         bar.Slider.Opacity = 0.5;
         bar.Time.Text = bar.Track.Duration > TimeSpan.Zero ? Format(bar.Track.Duration) : "";
+    }
+
+    private bool IsPreviewing(OnlineTrack track) => _preview?.Track.Key == track.Key;
+
+    private void ActivatePreviewBar(PreviewBar bar)
+    {
+        SetPreviewIcon(bar, _previewPlaying);
+        bar.Slider.IsEnabled = true;
+        bar.Slider.Opacity = 1;
     }
 
     private static void SetPreviewIcon(PreviewBar bar, bool playing)
@@ -135,31 +154,45 @@ public partial class MainWindow
         PauseForPreview();
         _preview = bar;
         _previewPlaying = true;
-        _previewAlternatives = false;
-        SetPreviewIcon(bar, playing: true);
-        bar.Slider.IsEnabled = true;
-        bar.Slider.Opacity = 1;
+        ActivatePreviewBar(bar);
         bar.Time.Text = "…";   // hasta que empiece a sonar
+        _previewVideo?.Hold();   // la anterior no vuelve a sonar mientras se busca y se carga esta
+        _previewVideo?.Play();
+
+        // Las de YouTube Music traen su vídeo; el de las de Spotify hay que buscarlo.
+        var track = bar.Track;
+        string? own = YouTubeMusicLibrary.VideoId(track.Key);
+        _previewAlternatives = own is null;   // ya vienen varios: no hay más que buscar
+        IReadOnlyList<string> ids = own is not null
+            ? [own]
+            : await YouTubeLinks.FindVideosAsync(track.Key, track.MainArtist, track.Title);
+        if (!IsPreviewing(track))
+            return;   // mientras tanto se ha probado otra o se ha cerrado
+        if (ids.Count == 0)
+        {
+            PreviewFailed(track);
+            return;
+        }
 
         if (_previewVideo is { } current)
         {
-            current.Hold();   // la anterior no vuelve a sonar mientras se carga esta
-            current.Play();
-            current.Load([bar.Track.Id], 0);
+            current.Load(ids, 0);
             return;
         }
 
         var video = CreatePreviewVideo();
         _previewVideo = video;
         PreviewVideoHost.Child = video.View;
+        if (!_previewPlaying)
+            video.Pause();   // se ha pausado mientras se buscaba
         try
         {
-            await video.StartAsync([bar.Track.Id]);
+            await video.StartAsync(ids);
         }
         catch (WebView2RuntimeNotFoundException)
         {
             DisposePreview();
-            ShowYouTubeStatus("Para escuchar las canciones hace falta WebView2, que trae Microsoft Edge.", error: true);
+            ShowPreviewError("Para escuchar las canciones hace falta WebView2, que trae Microsoft Edge.");
         }
         catch (Exception) when (_previewVideo != video)
         {
@@ -188,34 +221,54 @@ public partial class MainWindow
         video.Unavailable += async (_, _) =>
         {
             if (_previewVideo == video && _preview is { } bar)
-                await TryOtherPreviewAsync(video, bar);
+                await TryOtherPreviewAsync(video, bar.Track);
         };
         return video;
     }
 
     /// <summary>Su vídeo no se puede ver fuera de YouTube: se prueba con otros de la misma canción, como al reproducirla.</summary>
-    private async Task TryOtherPreviewAsync(YouTubeVideo video, PreviewBar bar)
+    private async Task TryOtherPreviewAsync(YouTubeVideo video, OnlineTrack track)
     {
         IReadOnlyList<string> others = [];
         if (!_previewAlternatives)
         {
             _previewAlternatives = true;
-            var ids = await YouTubeLinks.FindVideosAsync(bar.Track.Key, bar.Track.MainArtist, bar.Track.Title);
-            if (_previewVideo != video || _preview != bar)
+            var ids = await YouTubeLinks.FindVideosAsync(track.Key, track.MainArtist, track.Title);
+            if (_previewVideo != video || !IsPreviewing(track))
                 return;   // mientras tanto se ha probado otra o se ha cerrado
-            others = ids.Where(id => id != bar.Track.Id).ToList();
+            others = ids.Where(id => id != track.Id).ToList();
         }
         if (others.Count > 0)
         {
             video.Load(others, 0);
             return;
         }
-        StopPreview();
-        ShowYouTubeStatus($"«{bar.Track.Title}» no se puede escuchar aquí: su autor no deja verla fuera de YouTube o no hay conexión.",
-                          error: true);
+        PreviewFailed(track);
     }
 
-    /// <summary>Para la prueba y deja su fila como estaba. La música no vuelve hasta cerrar el panel.</summary>
+    private void PreviewFailed(OnlineTrack track)
+    {
+        StopPreview();
+        ShowPreviewError($"«{track.Title}» no se puede escuchar aquí");
+    }
+
+    /// <summary>En el buscador o, si se está probando una del momento, en el aviso de arriba.</summary>
+    private void ShowPreviewError(string text)
+    {
+        if (YouTubeOverlay.IsVisible)
+            ShowYouTubeStatus(text, error: true);
+        else
+            ShowListStatus(text, OnlineSource.YouTubeMusic);
+    }
+
+    /// <summary>Se pone música en el reproductor: la prueba se calla y ya no hay nada que reanudar.</summary>
+    private void YieldPreview()
+    {
+        _resumeAfterPreview = false;
+        StopPreview();
+    }
+
+    /// <summary>Para la prueba y deja su fila como estaba. La música no vuelve hasta cerrar el panel o la playlist.</summary>
     private void StopPreview()
     {
         if (_preview is not { } bar)
@@ -226,13 +279,14 @@ public partial class MainWindow
         ResetPreviewBar(bar);
     }
 
-    /// <summary>Al cerrar el buscador: se libera el navegador y sigue la música que sonaba.</summary>
+    /// <summary>Al cerrar el buscador o la playlist: se libera el navegador y sigue la música que sonaba.</summary>
     private void ClosePreview()
     {
-        DisposePreview();
-        if (_resumeAfterPreview && !_isPlaying)
-            Play();
+        bool resume = _resumeAfterPreview;
         _resumeAfterPreview = false;
+        DisposePreview();
+        if (resume && !_isPlaying)
+            Play();
     }
 
     private void DisposePreview()

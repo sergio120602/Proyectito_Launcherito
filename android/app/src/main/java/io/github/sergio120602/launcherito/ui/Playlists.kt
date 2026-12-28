@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import io.github.sergio120602.launcherito.data.SongCover
 import io.github.sergio120602.launcherito.data.TrendingPlaylists
 import io.github.sergio120602.launcherito.data.UserPlaylist
 
@@ -336,7 +337,11 @@ private fun TrendingDetail(vm: LauncheritoViewModel, id: String) {
         LazyColumn(Modifier.fillMaxSize()) {
             itemsIndexed(list.tracks, key = { i, song -> "$i:${song.key}" }) { i, song ->
                 val key = vm.trendingPlayKey(song)
-                SongRow(vm, key, "${i + 1}.  ${song.title}", song.artist, onClick = { vm.playFromTrending(id, key) })
+                // La portada es la de su álbum en Spotify, aunque se tenga en .mp3.
+                OnlineSongRow(
+                    vm, song.toTrack(), SongCover(song.key), position = i + 1, playing = key == vm.currentKey,
+                    onClick = { vm.playFromTrending(id, key) }, onLongClick = { vm.songMenuKey = key },
+                )
             }
         }
     }
