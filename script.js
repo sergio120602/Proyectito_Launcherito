@@ -42,6 +42,14 @@ const observer = new IntersectionObserver(
 );
 document.querySelectorAll(".reveal").forEach((el) => observer.observe(el));
 
+// Primero la descarga del sistema de quien visita la página. El botón de la portada lleva a esa
+// sección en vez de descargar directamente: en Android hay que ver los pasos de instalación.
+const system = /Android/i.test(navigator.userAgent) ? "Android" : /Windows/i.test(navigator.userAgent) ? "Windows" : null;
+if (system) {
+    document.querySelector(".js-dl-hero").textContent = `Descargar para ${system}`;
+    document.querySelector(".downloads").prepend(document.querySelector(`.dl-${system.toLowerCase()}`));
+}
+
 // Enlaces de descarga directos a la última versión publicada en GitHub.
 // Si falla (sin conexión o límite de la API), los botones siguen llevando a la página de Releases.
 fetch("https://api.github.com/repos/sergio120602/Proyectito_Launcherito/releases/latest")
@@ -53,8 +61,15 @@ fetch("https://api.github.com/repos/sergio120602/Proyectito_Launcherito/releases
         const find = (ext) => release.assets.find((a) => a.name.toLowerCase().endsWith(ext));
         const zip = find(".zip");
         const apk = find(".apk");
-        if (zip) document.querySelector(".js-dl-win").href = zip.browser_download_url;
-        if (apk) document.querySelector(".js-dl-apk").href = apk.browser_download_url;
+        const size = (asset) => `${Math.round(asset.size / 1e6)} MB`;
+        if (zip) {
+            document.querySelector(".js-dl-win").href = zip.browser_download_url;
+            document.querySelector(".js-size-win").textContent = `.zip · ${size(zip)}`;
+        }
+        if (apk) {
+            document.querySelector(".js-dl-apk").href = apk.browser_download_url;
+            document.querySelector(".js-size-apk").textContent = `.apk · ${size(apk)}`;
+        }
     })
     .catch(() => {});
 

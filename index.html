@@ -37,7 +37,7 @@
             </div>
             <div class="hero-inner">
                 <div class="hero-text">
-                    <p class="badge">Versión <strong class="js-version">1.10.1</strong> · Windows y Android</p>
+                    <p class="badge">Versión <strong class="js-version">1.15</strong> · Windows y Android</p>
                     <h1>Tu música,<br /><span class="grad">a tu manera</span></h1>
                     <p class="lead">
                         Launcherito es un launcher de música bonito, rápido y personalizable.
@@ -45,7 +45,7 @@
                         y tus listas de Spotify, todo en un solo sitio.
                     </p>
                     <div class="cta">
-                        <a class="btn" href="#descargar">Descargar gratis</a>
+                        <a class="btn js-dl-hero" href="#descargar">Descargar gratis</a>
                         <a class="btn btn-ghost" href="https://github.com/sergio120602/Proyectito_Launcherito" target="_blank" rel="noopener">Ver el código</a>
                     </div>
                 </div>
@@ -157,20 +157,88 @@
         <!-- ===== Descargar ===== -->
         <section id="descargar" class="section alt">
             <h2>Descargar Launcherito</h2>
-            <p class="section-sub">Última versión: <strong class="js-version">1.10.1</strong> · Gratis</p>
+            <p class="section-sub">Última versión: <strong class="js-version">1.15</strong> · Gratis</p>
             <div class="downloads">
-                <article class="dl reveal">
-                    <div class="dl-icon">🪟</div>
-                    <h3>Windows</h3>
-                    <p>Descomprime el <code>.zip</code> y abre <code>Launcherito.exe</code>. No necesita instalación ni .NET.</p>
-                    <a class="btn js-dl-win" href="https://github.com/sergio120602/Proyectito_Launcherito/releases/latest">Descargar .zip</a>
-                </article>
-                <article class="dl reveal">
+                <article class="dl dl-android reveal">
                     <div class="dl-icon">🤖</div>
                     <h3>Android</h3>
-                    <p>Instala el <code>.apk</code> (Android 8+). Tendrás que permitir instalar apps de origen desconocido.</p>
-                    <a class="btn js-dl-apk" href="https://github.com/sergio120602/Proyectito_Launcherito/releases/latest">Descargar .apk</a>
+                    <p>Para móviles y tabletas con Android 8 o posterior.</p>
+                    <a class="btn btn-dl js-dl-apk" href="https://github.com/sergio120602/Proyectito_Launcherito/releases/latest">
+                        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10.5l5 5 5-5M4 20.5h16" /></svg>
+                        <span><strong>Descargar para Android</strong><small>Archivo <span class="js-size-apk">.apk</span></small></span>
+                    </a>
+                    <a class="dl-help" href="#instalar-android">Cómo se instala, paso a paso ↓</a>
                 </article>
+                <article class="dl dl-windows reveal">
+                    <div class="dl-icon">🪟</div>
+                    <h3>Windows</h3>
+                    <p>Descomprime el <code>.zip</code> y abre <code>Launcherito.exe</code>. No hay que instalar nada.</p>
+                    <a class="btn btn-dl js-dl-win" href="https://github.com/sergio120602/Proyectito_Launcherito/releases/latest">
+                        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10.5l5 5 5-5M4 20.5h16" /></svg>
+                        <span><strong>Descargar para Windows</strong><small>Archivo <span class="js-size-win">.zip</span></small></span>
+                    </a>
+                </article>
+            </div>
+
+            <div id="instalar-android" class="install">
+                <h3>Cómo instalarla en Android</h3>
+                <p class="section-sub">Launcherito no está en Google Play, así que Android te pide permiso la primera vez. Son cinco pasos.</p>
+                <ol class="steps">
+                    <li class="step">
+                        <img src="images/android/paso-1.webp" alt="Aviso de Chrome «Archivo descargado», con el botón Abrir marcado" width="720" height="540" loading="lazy" />
+                        <h4><span class="step-n">1</span><span>Descarga y toca <em>Abrir</em></span></h4>
+                        <p>Pulsa <strong>Descargar para Android</strong> y confirma la descarga. Cuando termine, Chrome muestra un aviso arriba: toca <strong>Abrir</strong>.</p>
+                    </li>
+                    <li class="step">
+                        <img src="images/android/paso-2.webp" alt="Aviso de Android sobre aplicaciones desconocidas, con el botón Ajustes marcado" width="720" height="540" loading="lazy" />
+                        <h4><span class="step-n">2</span><span>Toca <em>Ajustes</em></span></h4>
+                        <p>La primera vez, Android avisa de que Chrome todavía no puede instalar aplicaciones. Es normal: toca <strong>Ajustes</strong>.</p>
+                    </li>
+                    <li class="step">
+                        <img src="images/android/paso-3.webp" alt="Pantalla «Instalar aplicaciones desconocidas», con el interruptor de Chrome encendido y marcado" width="720" height="540" loading="lazy" />
+                        <h4><span class="step-n">3</span><span>Activa el permiso</span></h4>
+                        <p>Enciende <strong>Autorizar de esta fuente</strong>. Si no aparece solo el aviso para instalar, vuelve atrás y abre otra vez el archivo.</p>
+                    </li>
+                    <li class="step">
+                        <img src="images/android/paso-4.webp" alt="Aviso «¿Quieres instalar esta aplicación?» de Launcherito, con el botón Instalar marcado" width="720" height="540" loading="lazy" />
+                        <h4><span class="step-n">4</span><span>Toca <em>Instalar</em></span></h4>
+                        <p>Comprueba que pone <strong>Launcherito</strong> y toca <strong>Instalar</strong>. Tarda unos segundos.</p>
+                    </li>
+                    <li class="step">
+                        <img src="images/android/paso-5.webp" alt="Aviso «Aplicación instalada», con el botón Abrir marcado" width="720" height="540" loading="lazy" />
+                        <h4><span class="step-n">5</span><span>¡Listo! Toca <em>Abrir</em></span></h4>
+                        <p>Launcherito ya está en tu móvil, con su icono junto al resto de tus aplicaciones.</p>
+                    </li>
+                </ol>
+                <p class="steps-note">Capturas de Android 16 con Chrome. En tu móvil, los textos y los colores pueden cambiar un poco.</p>
+
+                <h3>¿Algo no va?</h3>
+                <div class="faq">
+                    <details>
+                        <summary>No encuentro el archivo descargado</summary>
+                        <p>En Chrome, toca <strong>⋮</strong> y luego <strong>Descargas</strong>. También está en la carpeta <strong>Descargas</strong> de la app Archivos. Si lo abres desde ahí, Android te pedirá el permiso para esa app en vez de para Chrome.</p>
+                    </details>
+                    <details>
+                        <summary>Tengo un Samsung y no me deja instalarla</summary>
+                        <p>Puede que esté activado el <strong>Bloqueador automático</strong>. Desactívalo en <em>Ajustes → Seguridad y privacidad → Bloqueador automático</em>, instala Launcherito y vuelve a activarlo.</p>
+                    </details>
+                    <details>
+                        <summary>Me sale un aviso de seguridad</summary>
+                        <p>Chrome y Google Play Protect pueden avisar al instalar aplicaciones de fuera de Google Play. Comprueba que has descargado el archivo desde esta página y, si Play Protect te ofrece analizarla, acepta. Si te dice que la aplicación es dañina, no la instales y <a href="https://github.com/sergio120602/Proyectito_Launcherito/issues" target="_blank" rel="noopener">cuéntanoslo</a>.</p>
+                    </details>
+                    <details>
+                        <summary>¿Puedo quitar el permiso después?</summary>
+                        <p>Sí. Vuelve a <em>Instalar aplicaciones desconocidas</em> en los ajustes de Android y apágalo para Chrome. Launcherito seguirá funcionando igual.</p>
+                    </details>
+                    <details>
+                        <summary>¿Cómo la actualizo?</summary>
+                        <p>Con el botón <strong>Actualizar</strong> que aparece en Launcherito cuando hay una versión nueva. La primera vez, Android te pedirá el mismo permiso, pero para Launcherito. Tus canciones y playlists se conservan.</p>
+                    </details>
+                    <details>
+                        <summary>Pone «Aplicación no instalada»</summary>
+                        <p>Comprueba que tienes Android 8 o posterior y espacio libre. Si ya tenías una versión antigua, puede que haya que desinstalarla antes; al hacerlo se borran las canciones y playlists que guardaste en ella.</p>
+                    </details>
+                </div>
             </div>
 
             <details class="build reveal">
