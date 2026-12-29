@@ -6,6 +6,21 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ## [Sin publicar]
 
+## [1.16] - 2026-12-29
+
+### Añadido
+- **Android: el vídeo en el mosaico**. La canción que suena enseña su vídeo de YouTube en su propia portada, que ocupa la mayor parte, con el título, la barra y los botones debajo. Las demás siguen con la portada de su álbum.
+- **Android: mini reproductor**. Al desplazarse y perder de vista la canción que suena, el vídeo sigue abajo en pequeño, con sus controles. También sale en las demás pestañas y en el menú principal. Pulsar el título lleva a la canción.
+- **Android**: las canciones de YouTube Music se ven con su videoclip, si lo tienen, en lugar de la imagen fija del álbum.
+
+### Cambiado
+- **Android: ya no hay vista original**, porque el vídeo se ve en el mosaico. Los `.mp3` suenan siempre desde su archivo, con su portada. En Windows no cambia nada.
+- Android: al salir de la app o apagar la pantalla, los vídeos se paran. Los `.mp3` siguen sonando.
+
+### Corregido
+- Android: al volver a la app, la canción de YouTube se quedaba parada aunque pareciera que sonaba. Ahora sigue por donde iba.
+- Android: con la letra grande se cortaba el artista en las recomendadas.
+
 ## [1.15] - 2026-12-28
 
 ### Añadido

@@ -84,9 +84,9 @@ import kotlin.math.roundToInt
 
 private val Gap = 8.dp
 private val TileRadius = 14.dp
-// Ancho que necesitan los controles dentro de la portada que suena (más con la letra grande).
-private val ControlsMinWidth = 300.dp
-private val ControlsMinWidthLarge = 340.dp
+// Lado que necesita la portada que suena para que quepan el vídeo y los controles.
+private val ActiveMinSize = 340.dp
+private val VideoMinHeight = 200.dp     // lo mínimo que pide YouTube
 private val GripSize = 40.dp            // zona del tirador (algo mayor que el dibujo, para el dedo)
 
 /** Columnas y tamaño de celda del mosaico (en píxeles), según el ancho de la pantalla. */
@@ -306,7 +306,7 @@ fun MosaicView(vm: LauncheritoViewModel, modifier: Modifier = Modifier, model: M
         }
         val columns = max(2, ((width + gap) / (target + gap)).toInt())
         val cell = max(1f, (width - gap * (columns - 1)) / columns)
-        val metrics = MosaicMetrics(columns, cell, gap, with(density) { (if (large) ControlsMinWidthLarge else ControlsMinWidth).toPx() })
+        val metrics = MosaicMetrics(columns, cell, gap, with(density) { ActiveMinSize.toPx() })
         editor.metrics = metrics
         editor.gripPx = with(density) { GripSize.toPx() }
 
@@ -319,14 +319,18 @@ fun MosaicView(vm: LauncheritoViewModel, modifier: Modifier = Modifier, model: M
         val activeIndex = tiles.indexOfFirst { it.key == activeKey }
         val activeSlot = tiles.getOrNull(activeIndex)?.let { slots[it] }
 
-        // La barra de abajo sale cuando los controles de la portada que suena (en su franja de abajo)
+        // La barra de abajo (con vídeo, el mini reproductor) sale cuando los controles de la portada que suena (en su franja de abajo)
         // se han perdido de vista al desplazarse, para pausar o cambiar de canción sin ir a buscarla.
         // Va encima del mosaico (y debajo de las recomendadas, que suben), sin cambiar su alto: al volver la portada, sus controles están justo
         // debajo de la barra y no hay saltos.
-        val controlsLost = model.bottomBar && activeSlot != null && run {
+        // Con vídeo sale ya al perderse medio vídeo por arriba: tiene que estar siempre a la vista.
+        val controlsLost = model.bottomBar && if (activeSlot == null) vm.audioFromVideo else run {
             val band = min(activeSlot.height / 2, with(density) { 150.dp.toPx() })
             val line = activeSlot.bottom - band / 2
-            line < scroll.value || line > scroll.value + viewport
+            val top = if (vm.audioFromVideo) activeSlot.top + activeSlot.width * 9 / 32 else line
+            // Con el móvil tumbado la portada no cabe entera: mientras se vea el vídeo, no se tapa con la barra.
+            val bottom = if (vm.audioFromVideo && activeSlot.height > viewport) top else line
+            top < scroll.value || bottom > scroll.value + viewport
         }
         var barHeight by remember { mutableIntStateOf(0) }
         val scope = rememberCoroutineScope()
@@ -398,6 +402,7 @@ fun MosaicView(vm: LauncheritoViewModel, modifier: Modifier = Modifier, model: M
                             vm, model, editor, tile, slot,
                             active = i == activeIndex,
                             showCover = near,
+                            showVideo = !controlsLost,
                             // El mosaico se forma desde la canción que suena hacia fuera.
                             enterDelay = if (activeIndex < 0) i * 25 else abs(i - activeIndex) * 30,
                         )
@@ -413,7 +418,7 @@ fun MosaicView(vm: LauncheritoViewModel, modifier: Modifier = Modifier, model: M
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut(),
             ) {
-                BottomBar(vm, Modifier.onSizeChanged { barHeight = it.height }, onGoToSong = goToSong)
+                BottomBar(vm, Modifier.onSizeChanged { barHeight = it.height }, showVideo = controlsLost, onGoToSong = goToSong)
             }
         }
     }
@@ -428,6 +433,7 @@ private fun PlacedTile(
     slot: Rect,
     active: Boolean,
     showCover: Boolean,
+    showVideo: Boolean,
     enterDelay: Int,
 ) {
     val density = LocalDensity.current
@@ -464,13 +470,13 @@ private fun PlacedTile(
                 alpha = appear.value
             },
     ) {
-        MosaicTileContent(vm, model, tile, active, showCover)
+        MosaicTileContent(vm, model, tile, active, showCover, showVideo)
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MosaicTileContent(vm: LauncheritoViewModel, model: MosaicModel, tile: Tile, active: Boolean, showCover: Boolean) {
+private fun MosaicTileContent(vm: LauncheritoViewModel, model: MosaicModel, tile: Tile, active: Boolean, showCover: Boolean, showVideo: Boolean) {
     val shape = RoundedCornerShape(TileRadius)
     val editing = model.isEditing()
     val title = vm.meta[tile.key]?.title ?: SongTags.fallbackTitle(tile.key)
@@ -489,6 +495,12 @@ private fun MosaicTileContent(vm: LauncheritoViewModel, model: MosaicModel, tile
                 ) else Modifier
             ),
     ) {
+        // La que suena con su vídeo: el vídeo arriba, sin nada encima, y los controles debajo.
+        if (active && tile.source != null) {
+            VideoTile(vm, tile, showVideo)
+            if (editing) ResizeGrip(Modifier.align(Alignment.BottomEnd).padding(4.dp))
+            return@Box
+        }
         Icon(
             Icons.Rounded.MusicNote, contentDescription = null, tint = PlaceholderColor,
             modifier = Modifier.align(Alignment.Center).size(44.dp),
@@ -519,14 +531,10 @@ private fun MosaicTileContent(vm: LauncheritoViewModel, model: MosaicModel, tile
 
         val shade = Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000)))
         if (active) {
-            Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(shade)
-                    .padding(start = 14.dp, end = 14.dp, top = 40.dp, bottom = 6.dp),
-            ) {
-                Text(vm.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(vm.artist, fontSize = 13.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                PlayerControls(vm)
-            }
+            TileControls(
+                vm, Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(shade)
+                    .padding(start = 14.dp, end = 14.dp, top = 40.dp, bottom = 8.dp),
+            )
         } else {
             // En la pantalla táctil no hay "pasar el ratón": el título se ve siempre.
             Text(
@@ -537,6 +545,22 @@ private fun MosaicTileContent(vm: LauncheritoViewModel, model: MosaicModel, tile
             )
         }
         if (editing) ResizeGrip(Modifier.align(Alignment.BottomEnd).padding(4.dp))
+    }
+}
+
+/** La portada que suena con su vídeo: ocupa todo el ancho y la mayor parte del alto; los controles, el resto. */
+@Composable
+private fun VideoTile(vm: LauncheritoViewModel, tile: Tile, showVideo: Boolean) = BoxWithConstraints(Modifier.fillMaxSize().padding(2.dp)) {
+    // En una portada estrecha, 16:9 se quedaría por debajo del mínimo: se dejan franjas arriba y abajo.
+    val videoHeight = maxOf(maxWidth * 9 / 16, minOf(VideoMinHeight, maxHeight * 2 / 3))
+    Column(Modifier.fillMaxSize().background(Color(0xFF111111))) {
+        SongVideo(vm, here = showVideo, modifier = Modifier.fillMaxWidth().height(videoHeight))
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val roomy = maxHeight >= 80.dp + 44.dp * LocalDensity.current.fontScale
+            TileControls(vm, Modifier.padding(horizontal = 12.dp), artistBelow = roomy) {
+                if (tile.source == OnlineSource.Spotify) SpotifyBadge(18.dp) else YouTubeMusicBadge(18.dp)
+            }
+        }
     }
 }
 

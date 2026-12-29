@@ -1,5 +1,7 @@
 package io.github.sergio120602.launcherito.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -7,8 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -28,14 +32,23 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
  * La barra, los tiempos y los botones. Hay un solo juego de controles en cada vista: dentro de la
- * portada que suena (mosaico), debajo de la carátula (vista original) o abajo (artistas y géneros).
+ * portada que suena (TileControls) o abajo, cuando no se ve o en artistas y géneros.
  */
 @Composable
 fun PlayerControls(vm: LauncheritoViewModel, modifier: Modifier = Modifier) {
@@ -109,6 +122,94 @@ fun PlayerControls(vm: LauncheritoViewModel, modifier: Modifier = Modifier) {
                 )
             }
         }
+    }
+}
+
+/** La barra con los tiempos a los lados, en una sola línea. */
+@Composable
+fun SeekRow(vm: LauncheritoViewModel, modifier: Modifier = Modifier) {
+    val shown = if (vm.isSeeking) vm.seekValue else vm.position
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(formatTime(shown), color = Muted, fontSize = 12.sp, maxLines = 1)
+        Slider(
+            value = shown.coerceIn(0f, maxOf(1f, vm.duration)),
+            onValueChange = vm::seekDrag,
+            onValueChangeFinished = vm::seekEnd,
+            valueRange = 0f..maxOf(1f, vm.duration),
+            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Accent, inactiveTrackColor = TrackColor),
+            modifier = Modifier.weight(1f).height(28.dp).padding(horizontal = 8.dp),
+        )
+        Text(formatTime(vm.duration), color = Muted, fontSize = 12.sp, maxLines = 1)
+    }
+}
+
+/** Anterior, reproducir y siguiente; con [extras], también Favoritos, aleatorio y añadir a una playlist. */
+@Composable
+fun PlayButtons(vm: LauncheritoViewModel, modifier: Modifier = Modifier, extras: Boolean = false) {
+    val key = vm.currentKey
+    Row(modifier, horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+        if (extras) {
+            val favorite = vm.isFavorite(key)
+            SmallButton(
+                if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                if (favorite) "Quitar de Favoritos" else "Añadir a Favoritos", if (favorite) FavoritePink else Color.White,
+            ) { key?.let(vm::toggleFavorite) }
+            SmallButton(
+                Icons.Rounded.Shuffle, if (vm.shuffle) "Aleatorio: activado" else "Aleatorio: desactivado (orden alfabético)",
+                if (vm.shuffle) Accent else Muted, onClick = vm::toggleShuffle,
+            )
+        }
+        SmallButton(Icons.Rounded.SkipPrevious, "Anterior", size = 28.dp, onClick = vm::previous)
+        Box(
+            Modifier.size(48.dp).clip(CircleShape).background(Accent).clickable(role = Role.Button, onClick = vm::togglePlay),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (vm.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = if (vm.isPlaying) "Pausar" else "Reproducir", modifier = Modifier.size(30.dp),
+            )
+        }
+        SmallButton(Icons.Rounded.SkipNext, "Siguiente", size = 28.dp, onClick = vm::next)
+        if (extras) SmallButton(Icons.AutoMirrored.Rounded.PlaylistAdd, "Añadir a una playlist", Muted) { vm.songMenuKey = key }
+    }
+}
+
+/** Botón de 40 × 48: con los de Material (48 × 48) no caben al lado del mini vídeo. */
+@Composable
+private fun SmallButton(icon: ImageVector, description: String, tint: Color = Color.White, size: Dp = 24.dp, onClick: () -> Unit) {
+    Box(
+        Modifier.size(40.dp, 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(size)) }
+}
+
+/**
+ * Los controles de la portada que suena, en su parte de abajo: título, barra y botones, sin pasar de lo
+ * que deja libre el vídeo: si queda poco sitio ([artistBelow] false), el artista va al lado del título.
+ */
+@Composable
+fun TileControls(vm: LauncheritoViewModel, modifier: Modifier = Modifier, artistBelow: Boolean = true, badge: @Composable (() -> Unit)? = null) {
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (badge != null) {
+                badge()
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                buildAnnotatedString {
+                    append(vm.title)
+                    if (!artistBelow && vm.artist.isNotEmpty()) withStyle(SpanStyle(color = Muted, fontWeight = FontWeight.Normal, fontSize = 13.sp)) {
+                        append("  ·  ${vm.artist}")
+                    }
+                },
+                fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(vm.positionText, color = Muted, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+        }
+        if (artistBelow) Text(vm.artist, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        SeekRow(vm)
+        PlayButtons(vm, Modifier.fillMaxWidth(), extras = true)
     }
 }
 

@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -22,7 +23,7 @@ import java.util.Locale
  * Reproductor de YouTube dentro de un WebView, sin controles de YouTube: lo manejan los controles de
  * Launcherito con [play], [pause], [seek] y [load], y avisa del tiempo ([onProgress]) y de cuándo
  * termina ([onEnded]). Se crea con el contexto de la app, así sobrevive a los giros de pantalla, y
- * su vista se cambia de sitio (vista original o hueco oculto) sin recargarse.
+ * su vista se cambia de sitio (la portada del mosaico, el mini reproductor…) sin recargarse.
  */
 @SuppressLint("SetJavaScriptEnabled")
 class YouTubeVideo(context: Context) {
@@ -75,6 +76,10 @@ class YouTubeVideo(context: Context) {
   function hold() { waiting = true; if (ready) player.stopVideo(); }
   function play() { wantPlay = true; if (ready && !waiting) player.playVideo(); }
   function pause() { wantPlay = false; if (ready) player.pauseVideo(); }
+  // Al volver a la app, la orden de seguir llega cuando la página aún está oculta y YouTube no hace caso.
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && wantPlay && ready && !waiting) player.playVideo();
+  });
   function seek(seconds) { if (ready) player.seekTo(seconds, true); }
 </script>
 <script src="https://www.youtube.com/iframe_api" onerror="send({ type: 'unavailable' })"></script>
@@ -98,7 +103,11 @@ class YouTubeVideo(context: Context) {
     var onProgress: ((time: Double, duration: Double) -> Unit)? = null
 
     /** Lanza una excepción si el móvil no tiene WebView (muy raro, pero posible). */
-    val view: WebView = WebView(context.applicationContext).apply {
+    val view: WebView = object : WebView(context.applicationContext) {
+        // El vídeo no se toca: lo manejan los controles de Launcherito. Los dedos pasan a lo de debajo, para
+        // poder desplazar el mosaico arrastrando desde el vídeo.
+        override fun dispatchTouchEvent(event: MotionEvent) = false
+    }.apply {
         // Sin esto la vista se ajusta a su contenido y, para la página, «height:100%» son 0 píxeles: el
         // vídeo suena pero no se ve.
         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -107,10 +116,7 @@ class YouTubeVideo(context: Context) {
         settings.domStorageEnabled = true
         // El "clic" que arranca el vídeo se da en Launcherito, no en la página: sin esto no sonaría.
         settings.mediaPlaybackRequiresUserGesture = false
-        // El vídeo no se toca: lo manejan los controles de Launcherito.
         isFocusable = false
-        @Suppress("ClickableViewAccessibility")
-        setOnTouchListener { _, _ -> true }
         addJavascriptInterface(Bridge(), "launcherito")
         webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =

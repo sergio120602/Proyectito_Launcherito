@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -82,7 +82,7 @@ fun RecommendationStrip(vm: LauncheritoViewModel, modifier: Modifier = Modifier)
         val new = vm.newPicks
         // Otra canción u otra pestaña: se empieza otra vez por la primera.
         key(vm.recommendNew, vm.currentKey) {
-            Row(Modifier.height(56.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.heightIn(min = 56.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                 if (vm.recommendNew) {
                     new.orEmpty().forEach { NewSongCard(vm, it) }
                 } else {
@@ -139,7 +139,7 @@ private fun MoreNewSongs(vm: LauncheritoViewModel, track: OnlineTrack) {
             AutoPlaySwitch(vm)
         }
         key(track.key) {
-            Row(Modifier.height(56.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.heightIn(min = 56.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                 picks.orEmpty().forEach { NewSongCard(vm, it) }
                 if (picks.isNullOrEmpty()) {
                     Text(

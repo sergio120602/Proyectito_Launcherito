@@ -109,8 +109,7 @@ fun PlayerScreen(vm: LauncheritoViewModel, onLoadFiles: () -> Unit) {
                 vm.section == Section.Playlists -> PlaylistsView(vm)
                 vm.section == Section.Trending -> TrendingView(vm)
                 vm.section != Section.Songs -> CategoryView(vm)
-                vm.mosaicView -> MosaicView(vm, Modifier.padding(horizontal = 10.dp))
-                else -> SingleView(vm)
+                else -> MosaicView(vm, Modifier.padding(horizontal = 10.dp))
             }
             SearchResults(vm)
         }
@@ -271,8 +270,7 @@ private fun ActionPill(icon: ImageVector, text: String, background: Color, onCli
 }
 
 /**
- * Avisos a la izquierda y, en Canciones, los botones de la vista a la derecha: Editar (solo en el
- * mosaico) y el cambio entre la vista original y la vista mosaico.
+ * Avisos a la izquierda y, en Canciones, el botón Editar a la derecha.
  */
 @Composable
 private fun StatusLine(vm: LauncheritoViewModel) {
@@ -293,18 +291,13 @@ private fun StatusLine(vm: LauncheritoViewModel) {
         horizontalArrangement = Arrangement.spacedBy(6.dp, if (large) Alignment.End else Alignment.Start),
     ) {
         if (!large) StatusText(vm, Modifier.weight(1f))
-        if (vm.mosaicVisible) {
+        if (vm.section == Section.Songs) {
             if (vm.isEditing) {
                 // Dejar edición, en verde; Editar se queda en morado mientras dura.
                 ActionPill(Icons.Rounded.Check, "Listo", StopEditGreen) { vm.editMosaic(false) }
             } else {
                 ActionPill(Icons.Rounded.Edit, "Editar", Pill) { vm.editMosaic(true) }
             }
-        }
-        if (vm.section == Section.Songs) {
-            // El botón muestra la vista a la que se cambia al pulsarlo.
-            if (vm.mosaicView) ActionPill(Icons.Rounded.CropSquare, "Vista original", Pill, vm::toggleMosaicView)
-            else ActionPill(Icons.Rounded.GridView, "Vista mosaico", Pill, vm::toggleMosaicView)
         }
     }
     // La ayuda del modo edición va en su propia línea: al lado de los botones no cabe.
@@ -340,58 +333,6 @@ private fun StatusText(vm: LauncheritoViewModel, modifier: Modifier) {
     )
 }
 
-/** Vista original: la carátula grande (o el vídeo de YouTube de la canción), el título y los controles. */
-@Composable
-private fun SingleView(vm: LauncheritoViewModel) = BoxWithConstraints(Modifier.fillMaxSize()) {
-    // La carátula se encoge lo justo para que quepan las recomendadas y los controles sin desplazarse.
-    val coverSize = (maxHeight - SingleViewRest).coerceIn(220.dp, 400.dp)
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        val video = vm.songVideo
-        // Marco 16:9 para el vídeo y cuadrado para la carátula.
-        Box(
-            Modifier.widthIn(max = if (vm.videoShown) 560.dp else coverSize).fillMaxWidth()
-                .aspectRatio(if (vm.videoShown) 16f / 9f else 1f)
-                .clip(RoundedCornerShape(16.dp)).background(EmptyFill),
-            contentAlignment = Alignment.Center,
-        ) {
-            // El WebView no se puede hacer transparente: mientras no se ve el vídeo, la carátula se
-            // dibuja encima y lo tapa (el vídeo sigue sonando debajo).
-            if (video != null && vm.videoHost == VideoHost.Single) {
-                key(video) {
-                    VideoSurface(video, visible = vm.videoShown, modifier = Modifier.fillMaxSize())
-                }
-            }
-            if (!vm.videoShown) {
-                Box(Modifier.fillMaxSize().background(EmptyFill), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = PlaceholderColor, modifier = Modifier.size(96.dp))
-                    vm.currentKey?.let { key ->
-                        AsyncImage(SongCover(key), contentDescription = vm.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    }
-                }
-            }
-            vm.videoStatus?.let { status ->
-                Text(
-                    status, fontSize = 13.sp,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp)
-                        .clip(RoundedCornerShape(12.dp)).background(Color(0xCC000000)).padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-            }
-        }
-        Spacer(Modifier.size(12.dp))
-        Text(vm.title, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(vm.artist, fontSize = 15.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.size(6.dp))
-        RecommendationStrip(vm)
-        PlayerControls(vm, Modifier.widthIn(max = 480.dp).fillMaxWidth())
-    }
-}
-
-/** Lo que ocupan en la vista original el título, las recomendadas y los controles. */
-private val SingleViewRest = 330.dp
-
 /**
  * Coloca la vista del vídeo. Es siempre la misma vista (no se recarga): si estaba en otro sitio, se
  * saca de allí antes de ponerla aquí. Invisible ([visible] false) sigue sonando, pero no tapa nada.
@@ -412,16 +353,22 @@ fun VideoSurface(video: YouTubeVideo, visible: Boolean, modifier: Modifier) {
 /**
  * Barra de abajo: lo que suena y los controles. Siempre en artistas y géneros; en el mosaico, cuando
  * la portada que suena se ha perdido de vista. Con [onGoToSong], el título lleva a esa portada y
- * sale el botón «Ir a la canción».
+ * sale el botón «Ir a la canción». Si la canción suena con su vídeo, es un mini reproductor.
+ *
+ * @param showVideo false mientras la barra se recoge: el vídeo ya ha vuelto a su portada.
  */
 @Composable
-fun BottomBar(vm: LauncheritoViewModel, modifier: Modifier = Modifier, onGoToSong: (() -> Unit)? = null) {
+fun BottomBar(vm: LauncheritoViewModel, modifier: Modifier = Modifier, showVideo: Boolean = true, onGoToSong: (() -> Unit)? = null) {
     Surface(
         color = Color(0xFF111111),
         shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
         shadowElevation = if (onGoToSong != null) 12.dp else 0.dp,   // encima del mosaico, separada de él
         modifier = modifier,
     ) {
+        if (vm.audioFromVideo) {
+            MiniPlayer(vm, showVideo, onGoToSong)
+            return@Surface
+        }
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(
@@ -439,6 +386,73 @@ fun BottomBar(vm: LauncheritoViewModel, modifier: Modifier = Modifier, onGoToSon
                 }
             }
             PlayerControls(vm)
+        }
+    }
+}
+
+/**
+ * Mini reproductor: el vídeo en pequeño a la izquierda, sin nada encima, y al lado el título y los
+ * botones. La barra va debajo o, si hay ancho (móvil tumbado), también al lado.
+ */
+@Composable
+private fun MiniPlayer(vm: LauncheritoViewModel, showVideo: Boolean, onGoToSong: (() -> Unit)?) = BoxWithConstraints {
+    val wide = maxWidth >= 560.dp
+    Column(Modifier.fillMaxWidth().padding(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SongVideo(vm, here = showVideo, modifier = Modifier.size(MiniVideoWidth, MiniVideoWidth * 9 / 16).clip(RoundedCornerShape(10.dp)))
+            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                Column(
+                    Modifier.fillMaxWidth().then(
+                        if (onGoToSong != null) Modifier.clickable(onClickLabel = "Ir a la canción", onClick = onGoToSong) else Modifier
+                    ),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            vm.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (onGoToSong != null) {
+                            Icon(Icons.Rounded.MyLocation, contentDescription = "Ir a la canción", tint = Accent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Text(vm.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (wide) SeekRow(vm)
+                PlayButtons(vm, Modifier.fillMaxWidth())
+            }
+        }
+        if (!wide) SeekRow(vm, Modifier.padding(top = 4.dp))
+    }
+}
+
+private val MiniVideoWidth = 200.dp
+
+/**
+ * El vídeo de la canción que suena o, hasta que tiene imagen, su portada. Solo se pone en un sitio a
+ * la vez: con [here] false aquí se queda la portada y el vídeo está en el otro.
+ */
+@Composable
+fun SongVideo(vm: LauncheritoViewModel, here: Boolean, modifier: Modifier) {
+    val video = vm.songVideo
+    Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+        if (here && video != null) {
+            key(video) { VideoSurface(video, visible = vm.videoShown, modifier = Modifier.fillMaxSize()) }
+        }
+        if (!here || !vm.videoShown) {
+            // El WebView no se puede hacer transparente: la portada se dibuja encima y lo tapa.
+            Box(Modifier.fillMaxSize().background(EmptyFill), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = PlaceholderColor, modifier = Modifier.size(44.dp))
+                vm.currentKey?.let { key ->
+                    AsyncImage(SongCover(key), contentDescription = vm.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+            }
+            if (here) vm.videoStatus?.let { status ->
+                Text(
+                    status, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp)
+                        .clip(RoundedCornerShape(12.dp)).background(Color(0xCC000000)).padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
         }
     }
 }

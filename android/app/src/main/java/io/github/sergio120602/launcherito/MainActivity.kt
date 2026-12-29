@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
@@ -32,7 +33,7 @@ import io.github.sergio120602.launcherito.ui.NewSongPanel
 import io.github.sergio120602.launcherito.ui.PlayerScreen
 import io.github.sergio120602.launcherito.ui.PlaylistDialogs
 import io.github.sergio120602.launcherito.ui.StartScreen
-import io.github.sergio120602.launcherito.ui.VideoHost
+import io.github.sergio120602.launcherito.ui.BottomBar
 import io.github.sergio120602.launcherito.ui.VideoSurface
 
 class MainActivity : ComponentActivity() {
@@ -69,7 +70,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        vm.appVisible = true
+        vm.appShown()
         // Conectarse al servicio lo arranca; Media3 lo deja en primer plano mientras suena música.
         controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
     }
@@ -77,8 +78,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         controller?.let(MediaController::releaseFuture)
         controller = null
-        vm.appVisible = false
-        if (!isChangingConfigurations) vm.pausePreview()   // al girar la pantalla sigue sonando
+        if (!isChangingConfigurations) vm.appHidden()   // al girar la pantalla sigue sonando
         vm.saveAll()
         super.onStop()
     }
@@ -87,19 +87,18 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun LauncheritoScreen(vm: LauncheritoViewModel, onLoadFiles: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        // Hueco invisible para el vídeo de las canciones de Spotify y YouTube Music fuera de la vista original: se oye
-        // pero no se ve, porque la pantalla (con fondo negro) se dibuja encima. Va fuera del reproductor
-        // para que siga sonando también en el menú principal; YouTube pide al menos 200 px de alto.
-        val video = vm.songVideo
-        if (video != null && vm.videoHost == VideoHost.Hidden) {
-            key(video) { VideoSurface(video, visible = false, modifier = Modifier.size(400.dp, 225.dp)) }
-        }
-        // Y otro igual para la canción que se está probando (si no se ve en el panel de una canción nueva).
+        // Hueco invisible para el vídeo de la canción que se está probando (si no se ve en el panel de una
+        // canción nueva): se oye pero no se ve, porque la pantalla (con fondo negro) se dibuja encima.
         if (!(vm.newSong != null && vm.newSongOriginal)) vm.previewVideo?.let { preview ->
             key(preview) { VideoSurface(preview, visible = false, modifier = Modifier.size(400.dp, 225.dp)) }
         }
         Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
-            if (vm.playerVisible) PlayerScreen(vm, onLoadFiles) else StartScreen(vm, onLoadFiles)
+            if (vm.playerVisible) PlayerScreen(vm, onLoadFiles)
+            else Column {
+                Box(Modifier.weight(1f)) { StartScreen(vm, onLoadFiles) }
+                // En el menú principal el vídeo sigue a la vista, en pequeño.
+                if (vm.audioFromVideo) BottomBar(vm, onGoToSong = vm::showPlayer)
+            }
         }
         vm.newSong?.let { NewSongPanel(vm, it) }
         Dialogs(vm)

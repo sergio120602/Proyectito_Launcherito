@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Vídeos de YouTube de las canciones: las de Spotify (que no se pueden escuchar enteras dentro de
- * Launcherito), las de YouTube Music y las de los .mp3 en la vista original. Se busca "artista
+ * Launcherito) y las de YouTube Music. Se busca "artista
  * título" en YouTube (sin clave) y se toman los primeros vídeos. Las de YouTube Music ya traen su
  * vídeo, que va el primero; los de la búsqueda quedan detrás por si ese no se deja ver aquí.
  */

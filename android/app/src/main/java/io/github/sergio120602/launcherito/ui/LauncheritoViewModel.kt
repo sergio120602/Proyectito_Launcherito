@@ -51,6 +51,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.Collator
 import java.io.File
 import java.text.Normalizer
@@ -62,8 +63,6 @@ import kotlin.math.max
 
 enum class Section { Songs, Artists, Genres, Playlists, Trending }
 
-/** Dónde va el vídeo de la canción: a la vista en la vista original, u oculto (solo se oye). */
-enum class VideoHost { Single, Hidden }
 
 const val UNCLASSIFIED = "Sin clasificar"
 
@@ -128,7 +127,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** La app está a la vista (si no, AutoPlay no abre el panel de las nuevas: fuera de la app no sonaría). */
-    var appVisible = false
+    private var appVisible = false
 
     // ─────────────────────────────── Estado de la pantalla ───────────────────────────────
 
@@ -136,8 +135,6 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     var playerVisible by mutableStateOf(false)
         private set
     var section by mutableStateOf(Section.Songs)
-        private set
-    var mosaicView by mutableStateOf(false)
         private set
     var isEditing by mutableStateOf(false)
         private set
@@ -227,23 +224,23 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     // Buscador
     var searchQuery by mutableStateOf("")
 
-    // Vídeo de YouTube de la canción que suena, manejado con los controles de la app: a la vista en la
-    // vista original y, para las de Spotify y YouTube Music, oculto en las demás. Mientras audioFromVideo es true el
-    // sonido sale del vídeo y el .mp3 está cerrado.
+    // Vídeo de YouTube de la canción que suena (las de Spotify y YouTube Music), manejado con los
+    // controles de la app. Siempre a la vista: en su portada del mosaico o en el mini reproductor.
+    // Mientras audioFromVideo es true el sonido sale del vídeo y el .mp3 está cerrado.
     var songVideo by mutableStateOf<YouTubeVideo?>(null)
         private set
-    var videoHost by mutableStateOf<VideoHost?>(null)
+    var audioFromVideo by mutableStateOf(false)
         private set
-    var videoShown by mutableStateOf(false)      // en la vista original se ve el vídeo (no la carátula)
+    /** Ya se ve la imagen del vídeo (hasta entonces se tapa con la portada). */
+    var videoShown by mutableStateOf(false)
         private set
     var videoStatus by mutableStateOf<String?>(null)
         private set
-    private var videoFailedFor: String? = null   // .mp3 sin vídeo: suena el archivo y no se reintenta
+    private val clips = HashMap<String, String>()   // videoclip de cada canción de YouTube Music (vacío: no tiene)
+    private var resumeOnReturn = false           // el vídeo se paró al salir de la app: sigue al volver
     private var skippedInARow = 0                // canciones de Spotify o YouTube Music sin vídeo saltadas seguidas
-    private var songVideoPlaying = false
     private var songVideoStarted = false         // ya se ha cargado la página (luego solo se cambian los vídeos)
     private var songVideoVersion = 0             // invalida búsquedas de vídeo de una canción que ya no suena
-    private var audioFromVideo = false
     private var videoTime = 0.0
     private var videoDuration = 0.0
 
@@ -325,14 +322,10 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     private fun addToPlaylist(songs: List<String>, startWith: String? = null): Int {
         // Al añadir otras canciones mientras suena una playlist, deja de ser solo esa playlist.
         if (!loadingSession && (sessionListId != null || sessionTrendingId != null)) leaveSession()
-        val before = playlist.count
-        val wasEmpty = before == 0
+        val wasEmpty = playlist.count == 0
         val added = playlist.add(songs)
         syncMosaic()
         classify(songs)
-
-        // Al pasar de una canción a varias se cambia sola a la vista mosaico.
-        if (before <= 1 && playlist.count > 1 && !mosaicView) showMosaic(true)
 
         // Si ya estaba sonando algo, las nuevas canciones se añaden a la lista sin interrumpirla.
         val first = if (startWith != null) playlist.jumpTo(startWith) else playlist.current
@@ -607,14 +600,33 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         duration = 0f
         playerVisible = true
 
-        // Suena el vídeo de YouTube en la vista original y siempre en las de Spotify y YouTube Music; si no, el .mp3.
-        videoFailedFor = null
-        val host = wantedVideoHost(key)
-        if (host != null) startSongVideo(key, 0.0, host) else openMp3(key, 0.0)
+        // Las de Spotify y YouTube Music suenan con su vídeo de YouTube; las demás, con su .mp3.
+        if (OnlineSongs.isOnline(key)) startSongVideo(key) else openMp3(key)
         play()
+        if (!appVisible) pauseHiddenVideo()
     }
 
-    private fun openMp3(key: String, startSeconds: Double) {
+    /** Sale de la app o se apaga la pantalla: el vídeo no suena sin verse. Los .mp3 siguen sonando. */
+    fun appHidden() {
+        appVisible = false
+        pausePreview()
+        pauseHiddenVideo()
+    }
+
+    /** Vuelve a la app: el vídeo sigue por donde iba. */
+    fun appShown() {
+        appVisible = true
+        if (resumeOnReturn && audioFromVideo && !isPlaying) play()
+        resumeOnReturn = false
+    }
+
+    private fun pauseHiddenVideo() {
+        if (!audioFromVideo || !isPlaying) return
+        pause()
+        resumeOnReturn = true
+    }
+
+    private fun openMp3(key: String) {
         val info = meta[key]
         val item = MediaItem.Builder()
             .setUri(key)
@@ -626,7 +638,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
                     .build()
             )
             .build()
-        player.setMediaItem(item, (startSeconds * 1000).toLong())
+        player.setMediaItem(item)
         player.prepare()
     }
 
@@ -760,30 +772,18 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     private enum class VideoProblem { Offline, NotEmbeddable, NoWebView }
 
     /**
-     * Dónde va el vídeo de la canción: a la vista en la vista original; oculto si es de Spotify o
-     * YouTube Music; en ningún sitio si es un .mp3 fuera de la vista original (suena el archivo).
+     * Pone el vídeo de YouTube de la canción. El sonido sale del vídeo y lo manejan los controles de la
+     * app. Mientras se busca se ve la portada.
      */
-    private fun wantedVideoHost(key: String): VideoHost? = when {
-        singleViewVisible -> VideoHost.Single
-        OnlineSongs.isOnline(key) -> VideoHost.Hidden
-        else -> null
-    }
-
-    /**
-     * Pone el vídeo de YouTube de la canción en [host], empezando en el segundo [start]. El sonido
-     * sale del vídeo y lo manejan los controles de la app. Mientras se busca se ve la carátula.
-     */
-    private fun startSongVideo(key: String, start: Double, host: VideoHost) {
-        // El navegador se reutiliza de una canción a otra (y se cambia de sitio si hace falta).
-        moveSongVideo(host)
+    private fun startSongVideo(key: String) {
         val version = ++songVideoVersion
         audioFromVideo = true
-        songVideoPlaying = false
-        videoTime = start
+        videoTime = 0.0
         videoDuration = 0.0
-        showSongVideo(false)
-        videoStatus = if (host == VideoHost.Single) "Buscando el vídeo en YouTube…" else null
+        videoShown = false
+        videoStatus = "Buscando el vídeo en YouTube…"
 
+        // El navegador se reutiliza de una canción a otra.
         var video = songVideo
         if (video == null) {
             video = try {
@@ -793,11 +793,10 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
                 return
             }
             songVideo = video
-            videoHost = host
             songVideoStarted = false
         }
         if (songVideoStarted) video.hold()   // el vídeo anterior no vuelve a sonar mientras se busca el nuevo
-        viewModelScope.launch { loadSongVideo(key, start, version) }
+        viewModelScope.launch { loadSongVideo(key, version) }
     }
 
     private fun createSongVideo(): YouTubeVideo {
@@ -805,8 +804,8 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         video.onPlaying = {
             if (songVideo === video && audioFromVideo) {
                 skippedInARow = 0
-                songVideoPlaying = true
-                if (videoHost == VideoHost.Single) showSongVideo(true)
+                videoShown = true
+                videoStatus = null
             }
         }
         video.onEnded = {
@@ -828,7 +827,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         return video
     }
 
-    private suspend fun loadSongVideo(key: String, start: Double, version: Int) {
+    private suspend fun loadSongVideo(key: String, version: Int) {
         val track = OnlineSongs.tryGet(key)
         val known = meta[key]
         val (title, artist) = when {
@@ -836,41 +835,32 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
             known != null -> known.title to known.artist
             else -> withContext(Dispatchers.IO) { SongTags.read(context, key) }.let { it.title to it.artist }
         }
-        val ids = YouTubeLinks.findVideos(key, artist, title)
+        // Las canciones de YouTube Music traen de vídeo una imagen fija: se pone su videoclip, si lo tiene, y
+        // si no se deja ver, el suyo. Sin esperar mucho: antes es que suene.
+        val clip = if (track?.source != OnlineSource.YouTubeMusic) null
+        else clips.getOrPut(key) { withTimeoutOrNull(CLIP_TIMEOUT) { YouTubeMusicLibrary.findClip(track) } ?: "" }.ifEmpty { null }
+        val ids = (listOfNotNull(clip) + YouTubeLinks.findVideos(key, artist, title)).distinct()
         val video = songVideo
-        if (version != songVideoVersion || video == null) return   // mientras se buscaba se ha cambiado de canción o de vista
+        if (version != songVideoVersion || video == null) return   // mientras se buscaba se ha cambiado de canción
         if (ids.isEmpty()) {
             videoFailed(VideoProblem.Offline)
             return
         }
         if (songVideoStarted) {
-            video.load(ids, start)
+            video.load(ids, 0.0)
         } else {
             songVideoStarted = true
-            video.start(ids, start)
+            video.start(ids, 0.0)
         }
     }
 
     /**
-     * La canción no tiene vídeo que se pueda ver. Si es un .mp3, suena el archivo. Si es de Spotify o
-     * YouTube Music no hay nada más que poner: sin conexión se para; si es solo esa, se pasa a la siguiente.
+     * La canción de Spotify o YouTube Music no tiene vídeo que se pueda ver, y no hay nada más que poner:
+     * sin conexión se para; si es solo esa, se pasa a la siguiente.
      */
     private fun videoFailed(problem: VideoProblem) {
         val key = playlist.current ?: return
-        val source = OnlineSongs.sourceOf(key)
-        if (source == null) {
-            videoFailedFor = key   // no se vuelve a intentar al cambiar de vista
-            switchToMp3(
-                when (problem) {
-                    VideoProblem.Offline -> "Sin conexión con YouTube: suena el .mp3"
-                    VideoProblem.NoWebView -> "Este móvil no puede mostrar vídeos: suena el .mp3"
-                    VideoProblem.NotEmbeddable -> "Esta canción no tiene vídeo que se pueda ver aquí: suena el .mp3"
-                }
-            )
-            if (problem == VideoProblem.NoWebView) disposeSongVideo()
-            return
-        }
-
+        val source = OnlineSongs.sourceOf(key) ?: return
         videoStatus = null
         val title = SongTags.fallbackTitle(key)
         if (problem != VideoProblem.NotEmbeddable) {
@@ -895,85 +885,14 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /**
-     * Al cambiar de vista el sonido pasa a donde toca (el vídeo a la vista, el vídeo oculto o el
-     * .mp3) y sigue por el mismo segundo.
-     */
-    private fun updateSongSource() {
-        val key = playlist.current ?: return
-        val wanted = wantedVideoHost(key)
-        if (if (audioFromVideo) videoHost == wanted else wanted == null || videoFailedFor == key) {
-            if (wanted == null && !audioFromVideo) disposeSongVideo()   // suena el .mp3: el navegador no hace falta
-            return
-        }
-
-        // De la vista original al hueco oculto o al revés: el mismo vídeo cambia de sitio sin cortarse.
-        if (audioFromVideo && wanted != null) {
-            moveSongVideo(wanted)
-            showSongVideo(wanted == VideoHost.Single && songVideoPlaying)
-            if (wanted == VideoHost.Single && !songVideoPlaying) videoStatus = "Buscando el vídeo en YouTube…"
-            return
-        }
-
-        val at = if (audioFromVideo) videoTime else player.currentPosition / 1000.0
-        val playing = isPlaying
-        if (audioFromVideo) {
-            audioFromVideo = false
-            disposeSongVideo()
-        } else {
-            player.stop()
-            player.clearMediaItems()
-        }
-
-        if (wanted == null) {
-            openMp3(key, at)
-            if (playing) player.play()
-        } else {
-            startSongVideo(key, at, wanted)
-            if (playing) songVideo?.play() else songVideo?.pause()
-        }
-    }
-
-    /** El sonido de un .mp3 vuelve al archivo, por donde iba el vídeo (el vídeo se queda parado). */
-    private fun switchToMp3(reason: String?) {
-        val key = playlist.current
-        if (!audioFromVideo || key == null) return
-        if (reason != null) showStatus(reason)
-        songVideoVersion++
-        audioFromVideo = false
-        songVideo?.pause()
-        showSongVideo(false)
-        videoStatus = null
-
-        openMp3(key, videoTime)
-        if (isPlaying) player.play()
-    }
-
-    /** Muestra el vídeo (marco 16:9) o la carátula (marco cuadrado) en la vista original. */
-    private fun showSongVideo(visible: Boolean) {
-        videoShown = visible
-        if (visible) videoStatus = null
-    }
-
-    /** Pasa el navegador del vídeo (si lo hay) a otro hueco sin cerrarlo. */
-    private fun moveSongVideo(host: VideoHost) {
-        if (songVideo == null || videoHost == host) return
-        videoHost = host
-        if (host != VideoHost.Single) {
-            showSongVideo(false)
-            videoStatus = null
-        }
-    }
-
     /** Libera el navegador del vídeo. Quien lo llama decide antes de dónde sale el sonido. */
     private fun disposeSongVideo() {
         val video = songVideo ?: return
         songVideoVersion++
         songVideo = null
         songVideoStarted = false
-        videoHost = null
         video.dispose()
-        showSongVideo(false)
+        videoShown = false
         videoStatus = null
     }
 
@@ -987,15 +906,12 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         searchQuery = ""
         playerVisible = false
         updateLibraryButtons()
-        // La vista original deja de verse: el vídeo pasa al hueco oculto o suena el .mp3.
-        updateSongSource()
     }
 
     /** Muestra el reproductor si hay algo cargado. */
     fun showPlayer() {
         if (playlist.count == 0 || playerVisible) return
         playerVisible = true
-        updateSongSource()
     }
 
     val hasSongs: Boolean get() = tiles.isNotEmpty()
@@ -1088,7 +1004,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         searchQuery = ""
         playlistEditing = false
         syncPlaylistMosaic()
-        applyView()
+        if (section != Section.Songs) editMosaic(false)   // solo se edita el mosaico
     }
 
     /** Abre un artista, un género, una playlist o una playlist del momento (null: vuelve a las tarjetas). */
@@ -1193,33 +1109,12 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
 
     // ───────────────────────────── Vista mosaico ─────────────────────────────
 
-    fun toggleMosaicView() = showMosaic(!mosaicView)
-
-    private fun showMosaic(mosaic: Boolean) {
-        mosaicView = mosaic
-        applyView()
-    }
-
     /**
      * Entra o sale del modo edición: con él activo las portadas se mueven (manteniéndolas pulsadas) y
      * cambian de tamaño (con el tirador de su esquina).
      */
     fun editMosaic(editing: Boolean) {
         isEditing = editing
-    }
-
-    /** El mosaico solo se ve en la pestaña Canciones con la vista mosaico elegida. */
-    val mosaicVisible: Boolean get() = section == Section.Songs && mosaicView
-
-    /** La vista original (carátula grande) solo se ve en Canciones sin la vista mosaico. */
-    val singleViewVisible: Boolean get() = playerVisible && section == Section.Songs && !mosaicView
-
-    private fun applyView() {
-        // Solo se edita el mosaico: al salir de él se deja la edición.
-        if (!mosaicVisible && isEditing) editMosaic(false)
-        // En la vista original suena el vídeo de la canción; fuera de ella, el .mp3 por donde iba
-        // (las de Spotify y YouTube Music, su vídeo oculto).
-        updateSongSource()
     }
 
     /**
@@ -2160,9 +2055,8 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     private fun playNextOwn(): Boolean {
         val available = availability()
         val picks = ownPicks.filter { available(it.key) }
-        // Fuera de la app el navegador puede dejar parado el vídeo de las de YouTube y Spotify: si sonaba un
-        // .mp3, mejor otro .mp3.
-        val song = picks.firstOrNull { appVisible || audioFromVideo || !it.isOnline } ?: picks.firstOrNull() ?: return playNextInList()
+        // Fuera de la app los vídeos no suenan: mejor otro .mp3.
+        val song = picks.firstOrNull { appVisible || !it.isOnline } ?: picks.firstOrNull() ?: return playNextInList()
         playSaved(song.key)   // sin cambiar de pestaña: puede que se esté mirando otra cosa
         return true
     }
@@ -2501,6 +2395,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         private const val MAX_SIMILAR_RESULTS = 8   // las parecidas, cuando nada coincide
         private const val RECENT_COUNT = 30           // las últimas que han sonado, que se recomiendan al final
         private const val MAX_NEW_SONGS_FAILED = 3    // seguidas que AutoPlay se salta porque no se pueden escuchar
+        private const val CLIP_TIMEOUT = 2500L        // lo que se espera a encontrar el videoclip (ms)
         private const val LARGE_TEXT_KEY = "letraGrande"
         private const val AUTO_PLAY_KEY = "autoPlay"
 
