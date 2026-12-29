@@ -15,13 +15,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -34,7 +31,6 @@ import io.github.sergio120602.launcherito.ui.PlayerScreen
 import io.github.sergio120602.launcherito.ui.PlaylistDialogs
 import io.github.sergio120602.launcherito.ui.StartScreen
 import io.github.sergio120602.launcherito.ui.BottomBar
-import io.github.sergio120602.launcherito.ui.VideoSurface
 
 class MainActivity : ComponentActivity() {
     private val vm: LauncheritoViewModel by viewModels()
@@ -87,11 +83,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun LauncheritoScreen(vm: LauncheritoViewModel, onLoadFiles: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        // Hueco invisible para el vídeo de la canción que se está probando (si no se ve en el panel de una
-        // canción nueva): se oye pero no se ve, porque la pantalla (con fondo negro) se dibuja encima.
-        if (!(vm.newSong != null && vm.newSongOriginal)) vm.previewVideo?.let { preview ->
-            key(preview) { VideoSurface(preview, visible = false, modifier = Modifier.size(400.dp, 225.dp)) }
-        }
         Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
             if (vm.playerVisible) PlayerScreen(vm, onLoadFiles)
             else Column {

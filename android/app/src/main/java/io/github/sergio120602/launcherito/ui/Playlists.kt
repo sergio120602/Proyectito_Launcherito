@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,6 +44,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -334,15 +337,22 @@ private fun TrendingDetail(vm: LauncheritoViewModel, id: String) {
                 uri.openUri("https://open.spotify.com/playlist/$id")
             }
         }
-        LazyColumn(Modifier.fillMaxSize()) {
+        val state = rememberLazyListState()
+        // Por puesto y no por canción: si estuviera repetida, el vídeo no puede estar en dos filas. En el
+        // panel de una nueva el vídeo está allí.
+        val active = if (vm.newSong != null) -1 else list.tracks.indexOfFirst { it.key == vm.previewKey }
+        val lost = previewLost(state, active)
+        val scope = rememberCoroutineScope()
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = state) {
             itemsIndexed(list.tracks, key = { i, song -> "$i:${song.key}" }) { i, song ->
                 val key = vm.trendingPlayKey(song)
                 // La portada es la de su álbum en Spotify, aunque se tenga en .mp3.
                 OnlineSongRow(
-                    vm, song.toTrack(), SongCover(song.key), position = i + 1, playing = key == vm.currentKey,
+                    vm, song.toTrack(), SongCover(song.key), active = i == active, videoHere = !lost, position = i + 1, playing = key == vm.currentKey,
                     onClick = { vm.playFromTrending(id, key) }, onLongClick = { vm.songMenuKey = key },
                 )
             }
         }
+        if (lost) list.tracks.getOrNull(active)?.let { PreviewBar(vm, it.toTrack(), SongCover(it.key)) { scope.launch { state.animateScrollToItem(active) } } }
     }
 }

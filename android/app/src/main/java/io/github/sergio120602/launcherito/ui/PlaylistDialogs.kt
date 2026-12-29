@@ -9,7 +9,6 @@ import io.github.sergio120602.launcherito.data.YouTubeCollection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.runtime.key
 import androidx.compose.material3.Slider
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -24,6 +23,7 @@ import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,6 +64,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -373,10 +375,19 @@ private fun YouTubeDialog(vm: LauncheritoViewModel) {
                 if (page != null) {
                     key(page, page.showAlbums) {
                         val state = if (page.isArtist && page.showAlbums) rememberLazyListState() else page.scroll
+                        // Las canciones van las primeras de la lista: su puesto es el de su fila.
+                        val active = page.found.tracks.indexOfFirst { it.key == vm.previewKey }
+                        val lost = previewLost(state, active)
+                        val scope = rememberCoroutineScope()
                         LazyColumn(Modifier.weight(1f), state = state) {
                             // En una búsqueda solo hay una de las dos cosas; en un artista se elige con sus pestañas.
-                            if (!page.isArtist || !page.showAlbums) items(page.found.tracks, key = { it.id }) { OnlineSongRow(vm, it, YouTubeMusicLibrary.thumbnailUrl(it)) }
+                            if (!page.isArtist || !page.showAlbums) items(page.found.tracks, key = { it.id }) {
+                                OnlineSongRow(vm, it, YouTubeMusicLibrary.thumbnailUrl(it, 320), active = it.key == vm.previewKey, videoHere = !lost)
+                            }
                             if (!page.isArtist || page.showAlbums) items(page.found.collections, key = { it.id }) { YouTubeCollectionRow(vm, it) }
+                        }
+                        if (lost) page.found.tracks.getOrNull(active)?.let {
+                            PreviewBar(vm, it, YouTubeMusicLibrary.thumbnailUrl(it, 320)) { scope.launch { state.animateScrollToItem(active) } }
                         }
                     }
                 }
@@ -408,10 +419,16 @@ fun TabChip(text: String, active: Boolean, onClick: () -> Unit) {
     )
 }
 
+/** Portada de cada canción, álbum o artista en el buscador. */
+private val SongCoverSize = 100.dp
+
 /**
- * Una canción del buscador o de una playlist del momento: imagen, título y artista, ▶ para probarla y
- * «Guardar». Mientras se prueba, debajo sale su barra (en el móvil no cabe al lado). Con [position]
- * lleva su puesto delante, y [onClick] y [onLongClick] son los de la fila.
+ * Una canción del buscador (con la portada grande) o de una playlist del momento (más compacta, porque
+ * allí la lista tiene menos sitio): título y artista, ▶ para probarla y «Guardar». Mientras se prueba ([active]) la fila se abre: arriba su vídeo, a lo ancho, y
+ * debajo los botones y la barra. Con [position] lleva su puesto, y [onClick] y [onLongClick] son los de
+ * la fila; sin [onClick], pulsar la portada también la prueba.
+ *
+ * @param videoHere false si el vídeo está en el mini reproductor, porque la fila se ha perdido de vista.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -419,42 +436,57 @@ fun OnlineSongRow(
     vm: LauncheritoViewModel,
     track: OnlineTrack,
     cover: Any?,
+    active: Boolean,
+    videoHere: Boolean,
     position: Int? = null,
     playing: Boolean = false,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
-    val active = vm.previewKey == track.key
-    Column(Modifier.fillMaxWidth().background(if (active) Color(0xFF1E1E1E) else Color.Transparent)) {
-        Row(
-            (if (onClick != null) Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick) else Modifier)
-                .padding(horizontal = 12.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (position != null) {
-                Text("$position", color = if (playing) Accent else Muted, fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 1, softWrap = false, modifier = Modifier.width(24.dp))
-                Spacer(Modifier.width(4.dp))
+    val rowClick = if (onClick != null) Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick) else Modifier
+    val compact = position != null
+    val titleColor = if (playing) Accent else Color.White
+    val detail = (if (track.durationMs > 0) "${formatTime(track.durationMs / 1000f)}  ·  " else "") + track.artists
+    if (active) {
+        Column(Modifier.fillMaxWidth().background(Color(0xFF1E1E1E)).padding(bottom = 6.dp)) {
+            BoxWithConstraints {
+                PreviewVideo(vm, cover, videoHere, Modifier.fillMaxWidth().height(minOf(maxWidth * 9 / 16, PreviewVideoMaxHeight)))
             }
-            SmallCover(cover, 46.dp)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(track.title, color = if (playing) Accent else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    (if (track.durationMs > 0) "${formatTime(track.durationMs / 1000f)}  ·  " else "") + track.artists,
-                    color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+            Row(rowClick.padding(start = 4.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                PreviewButton(vm, track)
+                Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                    Text(track.title, color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        (if (position != null) "Nº $position  ·  " else "") + track.artists,
+                        color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                SaveButton(vm, track)
+                ClosePreviewButton(vm)
             }
-            val previewing = active && vm.previewPlaying
-            IconButton(onClick = { vm.togglePreview(track) }) {
-                Icon(
-                    if (previewing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (previewing) "Pausar ${track.title}" else "Escuchar ${track.title} sin guardarla",
-                    tint = if (active) Accent else Color.White, modifier = Modifier.size(28.dp),
-                )
+            PreviewSeekBar(vm, Modifier.padding(horizontal = 12.dp))
+        }
+        return
+    }
+    Row(rowClick.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (position != null) {
+            Text("$position", color = if (playing) Accent else Muted, fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 1, softWrap = false, modifier = Modifier.width(24.dp))
+            Spacer(Modifier.width(4.dp))
+        }
+        Box(if (onClick == null) Modifier.clickable(onClickLabel = "Escuchar") { vm.togglePreview(track) } else Modifier) { SmallCover(cover, if (compact) 58.dp else SongCoverSize) }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(track.title, color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+            Text(detail, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!compact) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                PreviewButton(vm, track)
+                SaveButton(vm, track)
             }
+        }
+        if (compact) {
+            PreviewButton(vm, track)
             SaveButton(vm, track)
         }
-        if (active) PreviewSeekBar(vm, Modifier.padding(horizontal = 12.dp))
     }
 }
 
@@ -507,10 +539,10 @@ private fun YouTubeCollectionRow(vm: LauncheritoViewModel, item: YouTubeCollecti
         Modifier.fillMaxWidth().clickable { vm.openYouTubeCollection(item) }.padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(if (item.isArtist) Modifier.clip(CircleShape) else Modifier) { SmallCover(item.imageUrl, 50.dp) }
+        Box(if (item.isArtist) Modifier.clip(CircleShape) else Modifier) { SmallCover(item.imageUrl, SongCoverSize) }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(item.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(item.detail, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Muted)

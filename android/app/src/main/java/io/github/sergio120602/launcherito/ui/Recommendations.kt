@@ -29,7 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.FilledIconButton
@@ -44,7 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -52,7 +50,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import io.github.sergio120602.launcherito.data.OnlineTrack
 import io.github.sergio120602.launcherito.data.SongCover
 import io.github.sergio120602.launcherito.data.SongTags
@@ -176,8 +173,8 @@ private fun RecommendCard(title: String, artist: String, cover: Any?, onClick: (
 }
 
 /**
- * Una canción nueva a pantalla completa: la portada del álbum (o su vídeo, en vista original), la barra
- * de reproducción y Guardar. Suena sin guardarla; al cerrar vuelve la música que había. Va en la misma
+ * Una canción nueva a pantalla completa: su vídeo, la portada del álbum al lado del título, la
+ * barra de reproducción y Guardar. Suena sin guardarla; al cerrar vuelve la música que había. Va en la misma
  * ventana que lo demás (no en un cuadro) porque el vídeo se mueve hasta aquí sin volver a cargarse.
  */
 @Composable
@@ -188,7 +185,9 @@ fun NewSongPanel(vm: LauncheritoViewModel, track: OnlineTrack) {
         Modifier.fillMaxSize().background(Color(0xFF121212)).pointerInput(Unit) { detectTapGestures { } }
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        val coverSize = (maxHeight - 400.dp).coerceIn(180.dp, 480.dp)
+        // Con el móvil tumbado, el vídeo no ocupa todo el alto: los controles quedarían fuera.
+        val videoWidth = ((maxHeight - 200.dp) * 16 / 9).coerceIn(260.dp, 640.dp)
+        val cover = track.coverUrl ?: YouTubeMusicLibrary.thumbnailUrl(track)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -198,10 +197,20 @@ fun NewSongPanel(vm: LauncheritoViewModel, track: OnlineTrack) {
                 IconButton(onClick = vm::closeNewSong) { Icon(Icons.Rounded.Close, contentDescription = "Cerrar") }
             }
             Spacer(Modifier.size(6.dp))
-            NewSongPicture(vm, track, Modifier.widthIn(max = if (vm.newSongOriginal && vm.previewVideoReady) 560.dp else coverSize))
-            Spacer(Modifier.size(16.dp))
-            Text(track.title, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-            Text(track.artists, fontSize = 15.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            PreviewVideo(
+                vm, cover, here = true,
+                Modifier.widthIn(max = videoWidth).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)),
+            )
+            Spacer(Modifier.size(14.dp))
+            // La portada del álbum, que el vídeo ya no enseña, al lado del título.
+            Row(Modifier.widthIn(max = 480.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                SmallCover(cover, 84.dp)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(track.title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(track.artists, fontSize = 15.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
             if (vm.newSongError.isNotEmpty()) Text(vm.newSongError, fontSize = 13.sp, color = DangerRed, textAlign = TextAlign.Center)
             Spacer(Modifier.size(8.dp))
             PreviewSeekBar(vm, Modifier.widthIn(max = 480.dp).fillMaxWidth())
@@ -210,14 +219,7 @@ fun NewSongPanel(vm: LauncheritoViewModel, track: OnlineTrack) {
                 Modifier.widthIn(max = 480.dp).fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Dice la vista a la que se cambia, como el botón del reproductor.
-                Box(Modifier.weight(1f)) {
-                    Text(
-                        if (vm.newSongOriginal) "Ver portada" else "Vista original", fontSize = 13.sp, maxLines = 1, softWrap = false,
-                        modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(Pill).clickable(onClick = vm::toggleNewSongView)
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                    )
-                }
+                Spacer(Modifier.weight(1f))
                 FilledIconButton(
                     onClick = vm::toggleNewSong, modifier = Modifier.size(64.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = Accent, contentColor = Color.White),
@@ -231,30 +233,6 @@ fun NewSongPanel(vm: LauncheritoViewModel, track: OnlineTrack) {
             }
             Spacer(Modifier.size(12.dp))
             MoreNewSongs(vm, track)
-        }
-    }
-}
-
-/** La portada (marco cuadrado) o el vídeo (16:9). Hasta que el vídeo tiene imagen lo tapa la portada. */
-@Composable
-private fun NewSongPicture(vm: LauncheritoViewModel, track: OnlineTrack, modifier: Modifier) {
-    val showVideo = vm.newSongOriginal && vm.previewVideoReady
-    Box(
-        modifier.fillMaxWidth().aspectRatio(if (showVideo) 16f / 9f else 1f).clip(RoundedCornerShape(16.dp)).background(EmptyFill),
-        contentAlignment = Alignment.Center,
-    ) {
-        val video = vm.previewVideo
-        if (video != null && vm.newSongOriginal) {
-            key(video) { VideoSurface(video, visible = showVideo, modifier = Modifier.fillMaxSize()) }
-        }
-        if (!showVideo) {
-            Box(Modifier.fillMaxSize().background(EmptyFill), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = PlaceholderColor, modifier = Modifier.size(96.dp))
-                AsyncImage(
-                    track.coverUrl ?: YouTubeMusicLibrary.thumbnailUrl(track), contentDescription = "Portada de ${track.title}",
-                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                )
-            }
         }
     }
 }

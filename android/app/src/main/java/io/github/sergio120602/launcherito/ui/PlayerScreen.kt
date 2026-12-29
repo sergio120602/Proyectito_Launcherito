@@ -113,8 +113,9 @@ fun PlayerScreen(vm: LauncheritoViewModel, onLoadFiles: () -> Unit) {
             }
             SearchResults(vm)
         }
-        // En artistas y géneros los controles van abajo, con las recomendadas encima.
-        if (vm.section != Section.Songs) {
+        // En artistas y géneros los controles van abajo, con las recomendadas encima. Mientras se prueba una
+        // del momento dejan su sitio al vídeo: la música está en pausa y vuelve al dejar de probarla.
+        if (vm.section != Section.Songs && (vm.previewKey == null || vm.newSong != null)) {
             RecommendationStrip(vm, Modifier.padding(horizontal = 10.dp))
             BottomBar(vm)
         }
@@ -425,7 +426,7 @@ private fun MiniPlayer(vm: LauncheritoViewModel, showVideo: Boolean, onGoToSong:
     }
 }
 
-private val MiniVideoWidth = 200.dp
+val MiniVideoWidth = 200.dp
 
 /**
  * El vídeo de la canción que suena o, hasta que tiene imagen, su portada. Solo se pone en un sitio a

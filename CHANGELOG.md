@@ -6,6 +6,18 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ## [Sin publicar]
 
+## [1.17] - 2026-12-29
+
+### Añadido
+- **Android: el vídeo se ve al probar una canción** en el buscador de YouTube y en «Del momento». Su fila se abre con el vídeo a lo ancho, los botones y la barra debajo. Si se pierde de vista al desplazarse, sigue abajo en un mini reproductor, y al pulsar su título se vuelve a la canción.
+- Android: botón ✕ para dejar de probar una canción. Vuelve la música que sonaba.
+
+### Cambiado
+- **Android: portadas grandes en el buscador**, en canciones, vídeos, álbumes y artistas. Pulsar la portada de una canción también la prueba.
+- **Android: el panel de una canción nueva enseña su vídeo directamente**, con la portada del álbum al lado del título. Ya no hace falta el botón *Vista original*.
+- Android: al probar una canción de YouTube Music se ve su videoclip, si lo tiene, en lugar de la imagen fija del álbum.
+- Android: en «Del momento», mientras se prueba una canción, los controles de la música (en pausa) dejan su sitio al vídeo.
+
 ## [1.16] - 2026-12-29
 
 ### Añadido

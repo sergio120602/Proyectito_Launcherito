@@ -227,7 +227,7 @@ object YouTubeMusicLibrary {
         val detail = textOf(if (flex != null) flex.opt(1) else item.opt("subtitle"))
         if (title.isEmpty()) return null
         val image = findAll(item.opt("thumbnail") ?: item.opt("thumbnailRenderer"), "url").filterIsInstance<String>().lastOrNull()
-        return YouTubeCollection(id, title, detail.replace(" • ", "  ·  "), isArtist, image?.let { thumbSizePattern.replace(it, "=w120-h120") })
+        return YouTubeCollection(id, title, detail.replace(" • ", "  ·  "), isArtist, image?.let { thumbSizePattern.replace(it, "=w320-h320") })
     }
 
     /** Un artista: sus canciones más escuchadas (hasta 100) y sus álbumes, singles y EP. */
@@ -276,9 +276,9 @@ object YouTubeMusicLibrary {
         OnlineTrack(OnlineSource.YouTubeMusic, videoId, clean, artists, 0)
     }
 
-    /** Imagen pequeña para la lista de resultados: la portada del álbum o la del vídeo. */
-    fun thumbnailUrl(track: OnlineTrack): String =
-        track.coverUrl?.let { thumbSizePattern.replace(it, "=w120-h120") } ?: "https://i.ytimg.com/vi/${track.id}/mqdefault.jpg"
+    /** Imagen para una lista: la portada del álbum, de [size] píxeles, o la del vídeo. */
+    fun thumbnailUrl(track: OnlineTrack, size: Int = 120): String =
+        track.coverUrl?.let { thumbSizePattern.replace(it, "=w$size-h$size") } ?: "https://i.ytimg.com/vi/${track.id}/mqdefault.jpg"
 
     /** Nombre del canal como artista: sin " - Topic" (canales automáticos) ni "VEVO". */
     private fun cleanChannel(channel: String): String {

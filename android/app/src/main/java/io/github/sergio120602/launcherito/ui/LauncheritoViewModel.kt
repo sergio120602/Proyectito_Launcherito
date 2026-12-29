@@ -827,6 +827,12 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         return video
     }
 
+    /** El videoclip de una canción de YouTube Music, o null si no tiene o tarda en encontrarse. */
+    private suspend fun clipOf(track: OnlineTrack): String? {
+        if (track.source != OnlineSource.YouTubeMusic) return null
+        return clips.getOrPut(track.key) { withTimeoutOrNull(CLIP_TIMEOUT) { YouTubeMusicLibrary.findClip(track) } ?: "" }.ifEmpty { null }
+    }
+
     private suspend fun loadSongVideo(key: String, version: Int) {
         val track = OnlineSongs.tryGet(key)
         val known = meta[key]
@@ -837,9 +843,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Las canciones de YouTube Music traen de vídeo una imagen fija: se pone su videoclip, si lo tiene, y
         // si no se deja ver, el suyo. Sin esperar mucho: antes es que suene.
-        val clip = if (track?.source != OnlineSource.YouTubeMusic) null
-        else clips.getOrPut(key) { withTimeoutOrNull(CLIP_TIMEOUT) { YouTubeMusicLibrary.findClip(track) } ?: "" }.ifEmpty { null }
-        val ids = (listOfNotNull(clip) + YouTubeLinks.findVideos(key, artist, title)).distinct()
+        val ids = (listOfNotNull(track?.let { clipOf(it) }) + YouTubeLinks.findVideos(key, artist, title)).distinct()
         val video = songVideo
         if (version != songVideoVersion || video == null) return   // mientras se buscaba se ha cambiado de canción
         if (ids.isEmpty()) {
@@ -1730,7 +1734,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ─────────────── Probar una canción del buscador o del momento ───────────────
-    // Usa su propio vídeo oculto: no toca la lista de reproducción ni «Tus canciones». Mientras tanto
+    // Usa su propio vídeo, que se ve en la fila de la canción o en su panel: no toca la lista de reproducción ni «Tus canciones». Mientras tanto
     // la música que sonaba se queda en pausa, y vuelve al cerrar el buscador o la playlist.
 
     /** Clave de la canción que se está probando. */
@@ -1799,11 +1803,12 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         previewTrack = track
         previewKey = track.key
         previewPlaying = true
-        // Las de YouTube Music traen su vídeo; el de las de Spotify hay que buscarlo.
+        // Las de YouTube Music traen su vídeo (delante va su videoclip, si lo tiene, porque el suyo es una
+        // imagen fija); el de las de Spotify hay que buscarlo.
         val own = YouTubeMusicLibrary.videoId(track.key)
         previewAlternatives = own == null   // ya vienen varios: no hay más que buscar
         viewModelScope.launch {
-            val ids = if (own != null) listOf(own) else YouTubeLinks.findVideos(track.key, track.mainArtist, track.title)
+            val ids = if (own != null) listOfNotNull(clipOf(track), own).distinct() else YouTubeLinks.findVideos(track.key, track.mainArtist, track.title)
             if (previewKey != track.key) return@launch   // mientras tanto se ha probado otra o se ha cerrado
             val current = previewVideo
             when {
@@ -1862,6 +1867,7 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
             if (previewVideo === video) {
                 val wasPlaying = previewPlaying
                 previewPlaying = false   // ▶ la vuelve a poner desde el principio
+                previewVideoReady = false   // la portada tapa los vídeos que propone YouTube al acabar
                 newSong?.let { if (wasPlaying && previewKey == it.key) playNextNewSong(it) }
             }
         }
@@ -1896,8 +1902,8 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
         previewVideo?.hold()
     }
 
-    /** Al cerrar el buscador o la playlist: se libera el navegador y sigue la música que sonaba. */
-    private fun closePreview() {
+    /** Al dejar de probar o cerrar el buscador o la playlist: se libera el navegador y sigue la música que sonaba. */
+    fun closePreview() {
         val resume = resumeAfterPreview
         resumeAfterPreview = false
         stopPreview()
@@ -2080,12 +2086,8 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     /** La canción nueva abierta en su panel. */
     var newSong by mutableStateOf<OnlineTrack?>(null)
         private set
-    /** El panel enseña el vídeo en lugar de la portada. */
-    var newSongOriginal by mutableStateOf(false)
-        private set
     var newSongError by mutableStateOf("")
         private set
-    private var newSongClipSought = false   // ya se ha buscado su videoclip
     /** Las otras nuevas del panel; null: aún no han llegado. */
     var morePicks by mutableStateOf<List<OnlineTrack>?>(null)
         private set
@@ -2098,15 +2100,11 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openNewSong(track: OnlineTrack, auto: Boolean = false) {
         stopPreview()   // si se estaba probando una del momento; la música sigue en pausa
-        // Al pasar a otra dentro del panel se sigue viendo lo mismo: la portada o el vídeo.
-        newSongOriginal = newSongOriginal && newSong != null
         newSong = track
         newSongAuto = auto
-        newSongClipSought = false
         newSongError = ""
         heardNewSongs.add(matchKey(track))
         startPreview(track)
-        if (newSongOriginal) loadNewSongClip(track)
         loadMorePicks(track)
     }
 
@@ -2130,28 +2128,6 @@ class LauncheritoViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleNewSong() {
         newSongError = ""
         newSong?.let(::togglePreview)
-    }
-
-    fun toggleNewSongView() {
-        newSongOriginal = !newSongOriginal
-        val track = newSong ?: return
-        if (newSongOriginal && !newSongClipSought) loadNewSongClip(track)
-    }
-
-    /** Cambia la imagen fija que trae la canción por su videoclip, si lo tiene, por donde iba. */
-    private fun loadNewSongClip(track: OnlineTrack) {
-        newSongClipSought = true
-        viewModelScope.launch {
-            val clip = YouTubeMusicLibrary.findClip(track) ?: return@launch
-            if (newSong !== track) return@launch   // mientras se buscaba se ha cerrado o se ha abierto otra
-            val video = previewVideo
-            if (previewKey != track.key || video == null) {
-                newSongClipSought = false   // no estaba sonando: se busca otra vez si se vuelve a pedir
-                return@launch
-            }
-            previewVideoReady = false   // la portada hasta que el videoclip tenga imagen
-            video.load(listOf(clip, track.id), previewTime.toDouble())
-        }
     }
 
     /**
