@@ -10,6 +10,8 @@
 ![Estado](https://img.shields.io/badge/estado-en%20desarrollo-orange)
 ![Plataforma](https://img.shields.io/badge/plataforma-Windows%20%7C%20Android-blue)
 
+**[🌐 Página web y descargas](https://sergio120602.github.io/Proyectito_Launcherito/)** · [Guía de uso](https://sergio120602.github.io/Proyectito_Launcherito/guia.html) · [Instalar en Android](https://sergio120602.github.io/Proyectito_Launcherito/instalar-android.html)
+
 ---
 
 ## ✨ ¿Qué es Launcherito?
@@ -115,7 +117,7 @@
 3. También puedes abrir un `.mp3` directamente con *clic derecho → Abrir con → Launcherito.exe*.
 
 ### Android
-1. Descarga el `.apk` de la última versión en [Releases](https://github.com/sergio120602/Proyectito_Launcherito/releases) e instálalo en el móvil (Android 8 o posterior; hay que permitir instalar apps de origen desconocido).
+1. Descarga el `.apk` de la última versión en [Releases](https://github.com/sergio120602/Proyectito_Launcherito/releases) e instálalo en el móvil (Android 8 o posterior; hay que permitir instalar apps de origen desconocido). Tienes [los pasos con capturas](https://sergio120602.github.io/Proyectito_Launcherito/instalar-android.html).
 2. Para compilarlo: abre la carpeta `android` en [Android Studio](https://developer.android.com/studio) y pulsa ▶, o desde la terminal:
 
 ```bash
